@@ -1,0 +1,107 @@
+name: Curio Continuous Deployment (CD)
+
+# Redeploys the backend to the EC2 host (deploy/terraform) after CI passes on
+# a push to main. Uses the same script as a manual deploy: deploy/deploy.sh
+# (rsync code → docker compose build/up on the server → HTTPS health check).
+#
+# SSH on the server is closed to the internet. This job signs in to AWS with
+# GitHub OIDC (no stored AWS keys), opens port 22 for the runner's IP only,
+# deploys, and always closes it again.
+#
+# Repository configuration (Settings → Secrets and variables → Actions):
+#   Secrets:    CURIO_DEPLOY_SSH_KEY     private key whose .pub is in the server's authorized_keys
+#               CURIO_SSH_KNOWN_HOSTS    output of: ssh-keyscan -t ed25519 <CURIO_HOST>
+#   Variables:  AWS_REGION, AWS_DEPLOY_ROLE_ARN, CURIO_SECURITY_GROUP_ID,
+#               CURIO_HOST, CURIO_DOMAIN   (terraform output github_actions_variables)
+
+on:
+  workflow_run:
+    workflows: ["Curio DevOps CI/CD Pipeline"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # GitHub OIDC → AWS role
+
+concurrency:
+  group: curio-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-production:
+    name: Deploy backend to EC2
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Only after a successful CI run for a push (never for pull requests).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    env:
+      CURIO_HOST: ${{ vars.CURIO_HOST }}
+      CURIO_DOMAIN: ${{ vars.CURIO_DOMAIN }}
+      SG_ID: ${{ vars.CURIO_SECURITY_GROUP_ID }}
+
+    steps:
+      - name: Check deploy configuration
+        env:
+          HAS_KEY: ${{ secrets.CURIO_DEPLOY_SSH_KEY != '' }}
+          HAS_KNOWN_HOSTS: ${{ secrets.CURIO_SSH_KNOWN_HOSTS != '' }}
+          ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          missing=()
+          [ "$HAS_KEY" = "true" ]         || missing+=("secret CURIO_DEPLOY_SSH_KEY")
+          [ "$HAS_KNOWN_HOSTS" = "true" ] || missing+=("secret CURIO_SSH_KNOWN_HOSTS")
+          [ -n "$ROLE" ]                  || missing+=("variable AWS_DEPLOY_ROLE_ARN")
+          [ -n "$SG_ID" ]                 || missing+=("variable CURIO_SECURITY_GROUP_ID")
+          [ -n "$CURIO_HOST" ]            || missing+=("variable CURIO_HOST")
+          [ -n "$CURIO_DOMAIN" ]          || missing+=("variable CURIO_DOMAIN")
+          if [ ${#missing[@]} -gt 0 ]; then
+            printf '::error::Deploy is not configured. Missing: %s\n' "${missing[*]}"
+            exit 1
+          fi
+
+      - name: Checkout the commit that passed CI
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Sign in to AWS (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-southeast-2' }}
+
+      - name: Install SSH key
+        env:
+          SSH_KEY: ${{ secrets.CURIO_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.CURIO_SSH_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/curio_deploy
+          chmod 600 ~/.ssh/curio_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Open SSH for this runner only
+        id: open
+        run: |
+          ip="$(curl -fsS --max-time 10 https://checkip.amazonaws.com | tr -d '[:space:]')"
+          [[ "$ip" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "::error::Could not determine runner IP"; exit 1; }
+          echo "cidr=$ip/32" >> "$GITHUB_OUTPUT"
+          if ! out="$(aws ec2 authorize-security-group-ingress --group-id "$SG_ID" \
+                --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=$ip/32,Description=github-actions-deploy}]" 2>&1)"; then
+            grep -q 'InvalidPermission.Duplicate' <<<"$out" || { echo "$out"; exit 1; }
+          fi
+          sleep 5 # let the rule propagate
+
+      - name: Deploy
+        run: CURIO_SSH_KEY="$HOME/.ssh/curio_deploy" ./deploy/deploy.sh
+
+      - name: Close SSH
+        if: always() && steps.open.outputs.cidr != ''
+        run: |
+          aws ec2 revoke-security-group-ingress --group-id "$SG_ID" \
+            --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=${{ steps.open.outputs.cidr }}}]"

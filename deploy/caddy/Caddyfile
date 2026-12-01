@@ -1,0 +1,28 @@
+# Curio — Caddy reverse proxy
+#
+# Caddy obtains and renews a Let's Encrypt certificate for {$CURIO_DOMAIN}
+# automatically and redirects HTTP → HTTPS.
+# CORS is handled by Django (django-cors-headers), so no CORS headers here —
+# adding them in both places produces duplicate headers that browsers reject.
+
+{$CURIO_DOMAIN} {
+	# Internal-only endpoints
+	@internal path /metrics /metrics/* /admin /admin/*
+	respond @internal 404
+
+	reverse_proxy backend:3000 {
+		# Stream SSE tokens immediately (no buffering)
+		flush_interval -1
+	}
+
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

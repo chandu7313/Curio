@@ -6,35 +6,48 @@
  *   - Progressive incremental text updates (delta events)
  *   - Stream start, completion, and error lifecycle events
  *   - User cancellation via AbortController
- *   - Automatic backend port failover (5000 -> 3000)
+ *   - Configurable backend URL (Settings → AI → Backend server URL)
  *   - Offline fallback to local contextual analyzer if backend is unreachable
  *
  * @module overlay/streamingClient
  */
 
 import { fetchExplanationWithLatency, answerFollowUpQuestion } from './mockExplainer.js';
-
-const PRIMARY_BACKEND_URL = 'http://localhost:3000';
-const SECONDARY_BACKEND_URL = 'http://localhost:5000';
-
-let activeBackendUrl = PRIMARY_BACKEND_URL;
+import {
+  getSettings,
+  normalizeBackendUrl,
+  DEFAULT_BACKEND_URL,
+} from '../../shared/services/settingsService.js';
 
 /**
- * Determine the active backend API base URL with fast connectivity check.
+ * Resolve the backend API base URL from user settings.
+ *
+ * There is deliberately no port-guessing failover: on macOS, port 5000 is
+ * taken by the AirPlay Receiver, so probing it produced confusing 403s.
+ * If the configured backend is unreachable we fall back to the local
+ * offline explainer instead.
+ *
  * @returns {Promise<string>}
  */
-async function getBackendBaseUrl() {
-  // If extension settings specify a custom URL, prefer it
+export async function getBackendBaseUrl() {
+  let configured = DEFAULT_BACKEND_URL;
   try {
-    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-      const stored = await chrome.storage.local.get(['curio_backend_url']);
-      if (stored.curio_backend_url) {
-        return stored.curio_backend_url;
-      }
-    }
+    const settings = await getSettings();
+    configured = normalizeBackendUrl(settings?.backendUrl) || DEFAULT_BACKEND_URL;
   } catch (_e) {}
 
-  return activeBackendUrl;
+  // Honour the pre-settings override key only if the user never changed the setting.
+  if (configured === DEFAULT_BACKEND_URL) {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+        const stored = await chrome.storage.local.get(['curio_backend_url']);
+        const legacy = normalizeBackendUrl(stored.curio_backend_url);
+        if (legacy) return legacy;
+      }
+    } catch (_e) {}
+  }
+
+  return configured;
 }
 
 /**
@@ -105,7 +118,7 @@ export async function streamExplanationFromBackend(context, level, callbacks, si
     pageUrl: context.pageUrl || context.pageMetadata?.url || '',
     contentType: context.contentType || 'general_text',
     selectionType: context.selectionType || 'word',
-    explanationLevel: level || 'intermediate',
+    explanationLevel: level || 'simple',
   };
 
   let response;
@@ -120,25 +133,11 @@ export async function streamExplanationFromBackend(context, level, callbacks, si
       body: JSON.stringify(payload),
       signal,
     });
-  } catch (netErr) {
-    // If connection refused on port 5000, try port 3000
-    if (activeBackendUrl === PRIMARY_BACKEND_URL) {
-      try {
-        activeBackendUrl = SECONDARY_BACKEND_URL;
-        response = await fetch(`${SECONDARY_BACKEND_URL}/api/v1/explain/stream`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-          signal,
-        });
-      } catch (_retryErr) {
-        // Both ports offline: fallback gracefully to local contextual analyzer
-        console.info('[Curio] Backend server unreachable; using local intelligence fallback.');
-        return fallbackToLocalExplanation(context, level, callbacks);
-      }
-    } else {
-      return fallbackToLocalExplanation(context, level, callbacks);
-    }
+  } catch (_netErr) {
+    if (signal?.aborted) return; // User cancelled before the request went out
+    // Backend unreachable: fall back gracefully to the local contextual analyzer
+    console.info(`[Curio] Backend unreachable at ${baseUrl}; using local intelligence fallback.`);
+    return fallbackToLocalExplanation(context, level, callbacks);
   }
 
   if (!response.ok || !response.body) {

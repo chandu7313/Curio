@@ -35,6 +35,7 @@ import {
   Database,
   Info,
   Check,
+  Server,
 } from 'lucide-react';
 
 import {
@@ -46,6 +47,7 @@ import {
   clearConversationHistory,
   clearSavedExplanations,
   ALLOWED_MODELS,
+  normalizeBackendUrl,
 } from '../shared/services/settingsService.js';
 
 import { DEFAULT_SETTINGS } from '../shared/types/index.js';
@@ -76,6 +78,7 @@ export const SettingsView = () => {
   const [saveToast, setSaveToast] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [backendTest, setBackendTest] = useState({ state: 'idle', message: '' });
 
   useEffect(() => {
     loadSettingsData();
@@ -112,6 +115,45 @@ export const SettingsView = () => {
     setSaving(false);
     setSaveToast(true);
     setTimeout(() => setSaveToast(false), 2500);
+  };
+
+  const backendUrlValid = Boolean(normalizeBackendUrl(settings.backendUrl));
+
+  const handleTestBackend = async () => {
+    const base = normalizeBackendUrl(settings.backendUrl);
+    if (!base) {
+      setBackendTest({ state: 'fail', message: 'Enter a valid http:// or https:// address.' });
+      return;
+    }
+    setBackendTest({ state: 'testing', message: '' });
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 5000);
+    try {
+      const resp = await fetch(`${base}/api/v1/health`, { signal: ac.signal });
+      if (resp.ok) {
+        setBackendTest({ state: 'ok', message: `Connected to ${base}` });
+      } else {
+        const onAirPlayPort = /:5000$/.test(new URL(base).host);
+        setBackendTest({
+          state: 'fail',
+          message: `${base} answered with HTTP ${resp.status}.${
+            onAirPlayPort
+              ? ' On macOS, port 5000 is used by AirPlay Receiver — run the backend on another port (Curio uses 3000).'
+              : ' Is this the Curio backend?'
+          }`,
+        });
+      }
+    } catch (err) {
+      setBackendTest({
+        state: 'fail',
+        message:
+          err?.name === 'AbortError'
+            ? `No response from ${base} within 5 seconds.`
+            : `Could not reach ${base}. Is the backend running? Curio will use its offline explainer until it is.`,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   };
 
   const handleResetDefaults = async () => {
@@ -342,6 +384,7 @@ export const SettingsView = () => {
                   onChange={(e) => handleFieldChange('windowBehavior', e.target.value)}
                   className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-200 focus:outline-none focus:border-brand-500"
                 >
+                  <option value="bottom_right">Anchor Fixed Bottom-Right of Viewport (Default)</option>
                   <option value="near_selection">Float Near Selection (Adaptive Viewport Clamping)</option>
                   <option value="remember_last">Remember Last Dragged Position</option>
                   <option value="top_right">Anchor Fixed Top-Right of Viewport</option>
@@ -398,9 +441,65 @@ export const SettingsView = () => {
                 <div>
                   <span className="font-semibold text-zinc-100">Zero Credential Exposure Guarantee:</span>
                   <p className="text-zinc-400 text-[11px] mt-0.5">
-                    Curio connects to your local Express AI backend. Provider API keys reside exclusively in your backend <code className="text-brand-300 font-mono">.env</code> file and are never sent to or stored within the browser extension.
+                    Curio connects to your own Curio backend server. Provider API keys reside exclusively in your backend <code className="text-brand-300 font-mono">.env</code> file and are never sent to or stored within the browser extension.
                   </p>
                 </div>
+              </div>
+
+              {/* Backend Server URL */}
+              <div className="space-y-2">
+                <label htmlFor="curio-backend-url" className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
+                  <Server className="w-3.5 h-3.5 text-zinc-400" />
+                  Backend Server URL
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="curio-backend-url"
+                    type="url"
+                    inputMode="url"
+                    spellCheck={false}
+                    value={settings.backendUrl || ''}
+                    onChange={(e) => {
+                      handleFieldChange('backendUrl', e.target.value);
+                      setBackendTest({ state: 'idle', message: '' });
+                    }}
+                    onBlur={() => {
+                      const normalized = normalizeBackendUrl(settings.backendUrl);
+                      if (normalized) handleFieldChange('backendUrl', normalized);
+                    }}
+                    placeholder="http://localhost:3000"
+                    aria-invalid={!backendUrlValid}
+                    className={`flex-1 px-3 py-2 bg-zinc-950 border rounded-xl text-xs font-mono text-zinc-200 focus:outline-none ${
+                      backendUrlValid ? 'border-zinc-800 focus:border-brand-500' : 'border-red-700/70 focus:border-red-500'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleTestBackend}
+                    disabled={backendTest.state === 'testing'}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 disabled:opacity-60 transition-colors"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${backendTest.state === 'testing' ? 'animate-spin' : ''}`} />
+                    Test connection
+                  </button>
+                </div>
+                {!backendUrlValid ? (
+                  <p className="text-[11px] text-red-300">
+                    Enter an http:// or https:// address. Invalid values are saved as http://localhost:3000.
+                  </p>
+                ) : backendTest.state === 'ok' ? (
+                  <p className="text-[11px] text-emerald-300 flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> {backendTest.message}
+                  </p>
+                ) : backendTest.state === 'fail' ? (
+                  <p className="text-[11px] text-amber-300 flex items-start gap-1">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" /> {backendTest.message}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-zinc-500">
+                    Where Curio sends explanation requests. The Docker backend runs on http://localhost:3000. If it can't be reached, Curio uses its offline explainer instead.
+                  </p>
+                )}
               </div>
 
               {/* Provider Selection */}
@@ -673,6 +772,22 @@ export const SettingsView = () => {
                 <p className="text-xs text-zinc-400 mt-0.5">
                   Tune font scale, padding density, and card geometry.
                 </p>
+              </div>
+
+              {/* Selection Explain Bubble Toggle */}
+              <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between">
+                <div>
+                  <div className="text-xs font-semibold text-zinc-200">Show “Explain” Button on Text Selection</div>
+                  <div className="text-[11px] text-zinc-400">
+                    A small pill appears next to highlighted text so you can explain it in one click — no shortcut needed.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.showFloatingButton !== false}
+                  onChange={(e) => handleFieldChange('showFloatingButton', e.target.checked)}
+                  className="w-4 h-4 accent-brand-500 rounded cursor-pointer"
+                />
               </div>
 
               {/* Compact Mode Toggle */}

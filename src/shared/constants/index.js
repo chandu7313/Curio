@@ -17,6 +17,15 @@ export const COMMAND_NAMES = Object.freeze({
 
 export const DEFAULT_SHORTCUT = 'Alt+Shift+E';
 
+/**
+ * Default Curio backend. Production builds bake in VITE_CURIO_BACKEND_URL
+ * (see .env.production); dev/tests fall back to the local Docker backend.
+ * Users can always override it in Settings → AI & Models.
+ */
+export const DEFAULT_BACKEND_URL =
+  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_CURIO_BACKEND_URL) ||
+  'http://localhost:3000';
+
 export const PORT_NAMES = Object.freeze({
   STREAM: 'curio-stream',
 });

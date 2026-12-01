@@ -1,0 +1,137 @@
+# ─── Curio Production Stack (single EC2 host) ──────────────────────────────
+#
+# Run from /opt/curio on the server:
+#   docker compose --env-file .env -f deploy/docker/docker-compose.prod.yml up -d --build
+#
+# Secrets (API keys, DB password, Django secret) live ONLY in /opt/curio/.env.
+# Caddy terminates HTTPS with an automatic Let's Encrypt certificate for
+# $CURIO_DOMAIN (e.g. 13-54-1-2.sslip.io).
+#
+# Monitoring is opt-in:  add `--profile monitoring` to also start
+# Prometheus + Grafana (bound to localhost; reach them over an SSH tunnel).
+
+services:
+  # ─── 1. PostgreSQL Database (internal only) ─────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: curio-postgres-prod
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-curio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-curio_db}
+    volumes:
+      - curio_pgdata_prod:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-curio} -d ${POSTGRES_DB:-curio_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - curio-prod-network
+
+  # ─── 2. Curio Django ASGI Backend (internal only) ───────────────────────
+  backend:
+    build:
+      context: ../../backend_django
+      dockerfile: Dockerfile
+    container_name: curio-backend-prod
+    restart: always
+    env_file:
+      - ../../.env
+    environment:
+      PORT: 3000
+      WORKERS: ${WORKERS:-2}
+      DJANGO_ENV: production
+      ALLOWED_HOSTS: ${CURIO_DOMAIN:?CURIO_DOMAIN must be set in .env},localhost,127.0.0.1,backend
+      DATABASE_URL: postgresql://${POSTGRES_USER:-curio}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-curio_db}
+      DEFAULT_AI_PROVIDER: ${DEFAULT_AI_PROVIDER:-groq}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://127.0.0.1:3000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    networks:
+      - curio-prod-network
+
+  # ─── 3. Caddy: automatic HTTPS + SSE-friendly reverse proxy ─────────────
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: curio-caddy-prod
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      CURIO_DOMAIN: ${CURIO_DOMAIN}
+    volumes:
+      - ../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - curio_caddy_data:/data
+      - curio_caddy_config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - curio-prod-network
+
+  # ─── 4. Optional monitoring (profile: monitoring) ───────────────────────
+  prometheus:
+    image: prom/prometheus:v2.50.0
+    container_name: curio-prometheus
+    restart: unless-stopped
+    profiles: ["monitoring"]
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ../monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - curio_prom_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+    networks:
+      - curio-prod-network
+
+  grafana:
+    image: grafana/grafana:10.4.0
+    container_name: curio-grafana
+    restart: unless-stopped
+    profiles: ["monitoring"]
+    ports:
+      - "127.0.0.1:3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - curio_grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - curio-prod-network
+
+networks:
+  curio-prod-network:
+    name: curio-prod-network
+    driver: bridge
+
+volumes:
+  curio_pgdata_prod:
+    name: curio_pgdata_prod
+  curio_caddy_data:
+    name: curio_caddy_data
+  curio_caddy_config:
+    name: curio_caddy_config
+  curio_prom_data:
+    name: curio_prom_data
+  curio_grafana_data:
+    name: curio_grafana_data

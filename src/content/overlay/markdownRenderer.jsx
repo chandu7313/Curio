@@ -282,7 +282,7 @@ export function MarkdownRenderer({ markdown, isStreaming = false }) {
   }, [markdown]);
 
   return (
-    <div className="space-y-3 text-zinc-300 text-xs leading-relaxed select-text">
+    <div className="space-y-3 text-zinc-300 leading-relaxed select-text">
       {blocks.map((block, idx) => {
         switch (block.type) {
           case 'heading': {

@@ -29,6 +29,35 @@ export const ALLOWED_MODELS = {
   groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768'],
 };
 
+import { DEFAULT_BACKEND_URL } from '../constants/index.js';
+
+export { DEFAULT_BACKEND_URL };
+
+/**
+ * Normalize a user-supplied backend base URL.
+ * Accepts only http(s) origins (optionally with a path prefix) and strips
+ * trailing slashes, query strings and fragments.
+ *
+ * @param {unknown} value
+ * @returns {string|null} Normalized URL, or null if invalid.
+ */
+export function normalizeBackendUrl(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  // Allow "localhost:3000" style input by assuming http://
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  try {
+    const url = new URL(withScheme);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    if (url.username || url.password) return null;
+    const path = url.pathname.replace(/\/+$/, '');
+    return `${url.origin}${path}`;
+  } catch (_e) {
+    return null;
+  }
+}
+
 // In-memory listener bus for real-time component synchronization
 const changeListeners = new Set();
 
@@ -55,6 +84,9 @@ export function validateSettings(candidate = {}) {
   if (typeof candidate.contextWindowSize === 'number') {
     base.contextWindowSize = Math.max(100, Math.min(1000, candidate.contextWindowSize));
   }
+
+  // Validate backend URL (fall back to the default on anything malformed)
+  base.backendUrl = normalizeBackendUrl(base.backendUrl) || DEFAULT_BACKEND_URL;
 
   // Validate AI Provider
   const provider = (base.aiProvider === 'groq' ? 'groq' : 'gemini');

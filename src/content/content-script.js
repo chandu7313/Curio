@@ -21,6 +21,12 @@ import {
 } from './selection/index.js';
 import { extractContext } from './context/index.js';
 import { mountCurioOverlay, unmountCurioOverlay } from './overlay/mount.jsx';
+import {
+  initSelectionBubble,
+  setSelectionBubbleEnabled,
+  hideSelectionBubble,
+} from './selection/selectionBubble.js';
+import { getSettings, subscribeToSettings } from '../shared/services/settingsService.js';
 
 console.log('[Curio] Content script injected.');
 
@@ -161,6 +167,31 @@ document.addEventListener(
   { passive: true, capture: true }
 );
 
+// ─── Live Settings (pause toggle & selection bubble) ─────────────────
+
+let curioEnabled = true;
+
+function applyRuntimeSettings(s) {
+  if (!s) return;
+  curioEnabled = s.enabled !== false;
+  setSelectionBubbleEnabled(curioEnabled && s.showFloatingButton !== false);
+}
+
+initSelectionBubble({
+  onExplain: () => handleTriggerSelectionFlow(),
+  initiallyEnabled: false, // enabled once settings load
+});
+
+getSettings()
+  .then(applyRuntimeSettings)
+  .catch(() => applyRuntimeSettings({ enabled: true, showFloatingButton: true }));
+
+try {
+  subscribeToSettings(applyRuntimeSettings);
+} catch (_err) {
+  // Settings sync is best-effort in content scripts.
+}
+
 // ─── Core Trigger Flow ───────────────────────────────────────────────
 
 /**
@@ -169,6 +200,13 @@ document.addEventListener(
  * @param {string} [fallbackText] - Text provided by context menu if DOM selection collapsed
  */
 function handleTriggerSelectionFlow(fallbackText = '') {
+  hideSelectionBubble();
+
+  if (!curioEnabled) {
+    showToast('Curio is paused. Resume it from the toolbar popup.', { duration: 2500 });
+    return;
+  }
+
   // Step 1: Capture selection (with fallback to cached snapshot)
   let snapshot = captureSelectionWithFallback();
 

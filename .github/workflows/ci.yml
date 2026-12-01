@@ -1,15 +1,20 @@
-name: Curio CI & Production Verification
+name: Curio DevOps CI/CD Pipeline
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
-    branches: [main]
+    branches: [main, master]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}/curio-backend
 
 jobs:
-  # ─── 1. Chrome Extension Build & Unit Tests ──────────────────────────
-  extension-verification:
-    name: Extension Test, Build & Package
+  # ─── 1. Frontend Extension Quality & Package ─────────────────────────
+  frontend-ci:
+    name: Frontend (React & Extension) Verification
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Source Code
@@ -21,44 +26,127 @@ jobs:
           node-version: 22
           cache: 'npm'
 
-      - name: Install Extension Dependencies
+      - name: Install Frontend Dependencies
         run: npm ci
 
-      - name: Execute Automated Unit & Compatibility Tests
+      - name: Execute Automated Unit Tests (222 Tests)
         run: npm test
 
-      - name: Compile Extension Production Bundles
+      - name: Compile Extension Production Bundle (Vite)
         run: npm run build
 
-      - name: Verify & Package Chrome Web Store Bundle
+      - name: Package Extension Distribution ZIP
         run: npm run package
 
       - name: Upload Extension Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: curio-extension-dist
+          name: curio-chrome-extension
           path: curio-extension-*.zip
           retention-days: 14
 
-  # ─── 2. Backend API & Schema Verification ───────────────────────────
-  backend-verification:
-    name: Backend Lint, Security & Database Verification
+  # ─── 2. Django Backend Verification & SAST Security ─────────────────
+  backend-ci:
+    name: Django ASGI Backend Verification & SAST
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: ./backend
+        working-directory: ./backend_django
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22 LTS
-        uses: actions/setup-node@v4
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
         with:
-          node-version: 22
+          python-version: '3.12'
+          cache: 'pip'
 
-      - name: Install Backend Dependencies
-        run: npm install
+      - name: Install Python Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install bandit flake8
 
-      - name: Validate Backend Syntax & Entrypoint
-        run: node --check src/server.js && node --check src/db.js && node --check src/routes/learning.js
+      - name: Python Code Quality Linting
+        run: |
+          flake8 apps config --count --select=E9,F63,F7,F82 --show-source --statistics
 
+      - name: Python Security Audit (Bandit SAST)
+        run: |
+          bandit -r apps config -ll -i
+
+      - name: Execute Django Pytest Suite (43 Tests)
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings.test
+          SECRET_KEY: ci-test-secret-key-for-devops-pipeline
+          DEFAULT_AI_PROVIDER: groq
+        run: |
+          pytest -v
+
+  # ─── 3. Docker Container Build & Trivy Security Scan ────────────────
+  docker-security-and-publish:
+    name: Container Security (Trivy) & GHCR Publish
+    runs-on: ubuntu-latest
+    needs: [frontend-ci, backend-ci]
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Local Backend Docker Image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend_django
+          file: ./backend_django/Dockerfile
+          load: true
+          tags: curio-backend:scan-target
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Scan Docker Image with Aquasec Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: 'curio-backend:scan-target'
+          format: 'table'
+          exit-code: '0' # Log security findings in table
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker Metadata & Tags
+        if: github.event_name != 'pull_request'
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest
+            type=sha,format=short
+
+      - name: Build & Push Docker Image to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend_django
+          file: ./backend_django/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

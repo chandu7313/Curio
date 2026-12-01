@@ -1,0 +1,9 @@
+aws_region          = "ap-southeast-2"
+environment         = "production"
+project_name        = "curio"
+instance_type       = "t3.small"
+vpc_cidr            = "10.0.0.0/16"
+public_subnet_cidr  = "10.0.1.0/24"
+ssh_public_key_path = "~/.ssh/curio_ec2.pub"
+# Your public IP: curl -s https://checkip.amazonaws.com
+ssh_allowed_cidrs   = ["203.0.113.10/32"]

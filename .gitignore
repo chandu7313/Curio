@@ -27,3 +27,24 @@ backend/.env.*.local
 .vscode/
 .idea/
 
+# Python Virtual Environments & Django
+venv/
+venv_doc/
+.venv/
+backend_django/.venv/
+backend_django/.env
+backend_django/.env.local
+backend_django/staticfiles/
+__pycache__/
+*.py[cod]
+*$py.class
+*.sqlite3
+.pytest_cache/
+
+
+# Terraform
+deploy/terraform/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+deploy/terraform/terraform.tfvars

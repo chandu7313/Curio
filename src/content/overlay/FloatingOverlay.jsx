@@ -36,13 +36,14 @@ import {
   MessageSquare,
   RefreshCw,
   GitFork,
-  CheckCircle2,
-  HelpCircle,
-  Clock,
-  Tag,
   Square,
   AlertTriangle,
   RotateCcw,
+  Minus,
+  Lightbulb,
+  Layers,
+  Microscope,
+  CornerDownLeft,
 } from 'lucide-react';
 import {
   createExplanationSession,
@@ -71,6 +72,26 @@ import {
 } from '../../shared/services/learningService.js';
 import { getSettings, subscribeToSettings } from '../../shared/services/settingsService.js';
 import { DEFAULT_SETTINGS } from '../../shared/types/index.js';
+
+/**
+ * Explanation depth levels shown in the segmented control.
+ * Keyboard: 1 / 2 / 3 while the overlay has focus.
+ */
+const DEPTH_MODES = [
+  { id: 'simple', label: 'Simple', hint: 'Plain language, analogies, no jargon', Icon: Lightbulb, key: '1' },
+  { id: 'intermediate', label: 'Intermediate', hint: 'How it actually works, with examples', Icon: Layers, key: '2' },
+  { id: 'advanced', label: 'Advanced', hint: 'Internals, trade-offs & edge cases', Icon: Microscope, key: '3' },
+];
+
+/**
+ * Map the settings `defaultLevel` onto an overlay depth.
+ * Curio opens in Simple unless the user explicitly prefers Advanced.
+ * @param {string} level
+ * @returns {'simple'|'advanced'}
+ */
+function resolveDefaultMode(level) {
+  return level === 'advanced' ? 'advanced' : 'simple';
+}
 
 /**
  * Lightweight Code Block with Line Numbers & Copy Action
@@ -197,11 +218,11 @@ function LoadingSkeleton() {
 export function FloatingOverlay({ context, onClose }) {
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [currentContext, setCurrentContext] = useState(context);
-  const [session, setSession] = useState(() => createExplanationSession(context, 'intermediate'));
+  const [session, setSession] = useState(() => createExplanationSession(context, 'simple'));
   const sessionRef = useRef(session);
   sessionRef.current = session;
 
-  const [mode, setMode] = useState('intermediate');
+  const [mode, setMode] = useState('simple');
   const [status, setStatus] = useState('loading'); // 'loading' | 'streaming' | 'completed' | 'error' | 'cancelled'
   const [streamingText, setStreamingText] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
@@ -211,12 +232,27 @@ export function FloatingOverlay({ context, onClose }) {
   const [copiedTurnIndex, setCopiedTurnIndex] = useState(null);
   const [quoteExpanded, setQuoteExpanded] = useState(false);
   const [learningConcept, setLearningConcept] = useState(null);
+  const [minimized, setMinimized] = useState(false);
+
+  // Refs keep async stream callbacks reading the *latest* values.
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const learningConceptRef = useRef(learningConcept);
+  learningConceptRef.current = learningConcept;
 
   const abortControllerRef = useRef(null);
   const followUpAbortRef = useRef(null);
 
-  // Position & Drag state
-  const [position, setPosition] = useState({ top: 100, left: 100 });
+  // Position & Drag state (Default: Bottom-Right Corner)
+  const [position, setPosition] = useState(() => {
+    const pad = 24;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+    return {
+      top: Math.max(pad, vh - 540 - pad),
+      left: Math.max(pad, vw - 450 - pad),
+    };
+  });
   const [maxHeight, setMaxHeight] = useState(520);
   const isDraggingRef = useRef(false);
   const dragStartRef = useRef({ x: 0, y: 0 });
@@ -236,9 +272,7 @@ export function FloatingOverlay({ context, onClose }) {
     getSettings().then((s) => {
       if (mounted && s) {
         setSettings(s);
-        if (s.defaultLevel) {
-          setMode(s.defaultLevel);
-        }
+        setMode(resolveDefaultMode(s.defaultLevel));
       }
     });
 
@@ -271,32 +305,36 @@ export function FloatingOverlay({ context, onClose }) {
     }
   }, [context, mode]);
 
-  // ─── Initial Position Calculation ──────────────────────────────────
+  // Re-triggering Curio (new or same selection) always brings the card back.
+  useEffect(() => {
+    setMinimized(false);
+  }, [context]);
+
+  // ─── Initial Position Calculation (Bottom-Right Corner) ─────────────
   useEffect(() => {
     const widthMap = { compact: 380, standard: 450, wide: 540 };
     const targetWidth = widthMap[settings.overlayWidth] || 450;
-    const rect = currentContext.boundingBox || currentContext.selectionRect || currentContext.rect;
+    const targetHeight = 540;
+    const pad = 24;
+    const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1024;
+    const viewportH = typeof window !== 'undefined' ? window.innerHeight : 768;
 
     if (settings.windowBehavior === 'top_right') {
-      const pad = 24;
-      const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1024;
       setPosition({ top: pad, left: Math.max(pad, viewportW - targetWidth - pad) });
       setMaxHeight(520);
     } else if (settings.windowBehavior === 'center') {
-      const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1024;
-      const viewportH = typeof window !== 'undefined' ? window.innerHeight : 768;
       setPosition({
         top: Math.max(20, Math.round((viewportH - 520) / 2)),
         left: Math.max(20, Math.round((viewportW - targetWidth) / 2)),
       });
       setMaxHeight(520);
     } else {
-      const coords = calculateOverlayPosition(rect, {
-        width: targetWidth,
-        height: 520,
+      // Default / bottom_right: Always open at the bottom-right corner of the browser viewport
+      setPosition({
+        top: Math.max(pad, viewportH - targetHeight - pad),
+        left: Math.max(pad, viewportW - targetWidth - pad),
       });
-      setPosition({ top: coords.top, left: coords.left });
-      setMaxHeight(coords.maxHeight);
+      setMaxHeight(Math.min(540, viewportH - pad * 2));
     }
   }, [currentContext, settings.windowBehavior, settings.overlayWidth]);
 
@@ -381,7 +419,7 @@ export function FloatingOverlay({ context, onClose }) {
         onDone: async ({ provider, usage }) => {
           setStatus('completed');
           // Record concept in personal learning intelligence if saveHistory is enabled
-          if (settings.saveHistory !== false) {
+          if (settingsRef.current.saveHistory !== false) {
             try {
               const recorded = await recordConceptExploration(currentContext, {
                 title: currentContext.selectedText,
@@ -397,12 +435,12 @@ export function FloatingOverlay({ context, onClose }) {
             }
           }
           // Auto-save bookmarks to vault if enabled in settings
-          if (settings.autoSaveBookmarks) {
+          if (settingsRef.current.autoSaveBookmarks) {
             try {
               const rawText = (currentContext.selectedText || currentContext.text || '').trim();
               if (rawText) {
                 await saveVaultConcept({
-                  id: learningConcept?.id,
+                  id: learningConceptRef.current?.id,
                   title: currentContext.selectedText,
                   selectedText: rawText,
                   explanation: currentAccumulated,
@@ -444,6 +482,20 @@ export function FloatingOverlay({ context, onClose }) {
         e.preventDefault();
         e.stopPropagation();
         onClose();
+        return;
+      }
+      // Depth shortcuts only when the user is interacting with the overlay
+      // itself (never hijack typing on the host page).
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+      const insideOverlay = cardRef.current && path.includes(cardRef.current);
+      const target = path[0];
+      const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
+      if (insideOverlay && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const match = DEPTH_MODES.find((m) => m.key === e.key);
+        if (match) {
+          e.preventDefault();
+          setMode(match.id);
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown, { capture: true });
@@ -742,59 +794,110 @@ export function FloatingOverlay({ context, onClose }) {
 
   const animationClass = settings.animationPreference === 'disabled' ? '' : 'curio-animate-enter';
 
+  const isGenerating = status === 'loading' || status === 'streaming' || askingFollowUp;
+  const activeDepthIndex = Math.max(0, DEPTH_MODES.findIndex((m) => m.id === mode));
+  const activeDepth = DEPTH_MODES[activeDepthIndex];
+  const logoUrl =
+    typeof chrome !== 'undefined' && chrome.runtime?.getURL
+      ? chrome.runtime.getURL('icons/icon-16.png')
+      : '/icons/icon-16.png';
+
+  // ─── Minimized Pill: keep reading, Curio keeps working ─────────────
+  if (minimized) {
+    return (
+      <div
+        role="dialog"
+        aria-label="Curio (minimized)"
+        className={`curio-interactive fixed bottom-6 right-6 z-[2147483647] flex items-center gap-2 pl-2 pr-1 py-1 max-w-[320px] rounded-full bg-zinc-950/95 border border-zinc-800 ring-1 ring-white/5 shadow-2xl shadow-black/70 backdrop-blur-xl text-zinc-100 font-sans text-xs ${animationClass}`}
+      >
+        <button
+          onClick={() => setMinimized(false)}
+          className="flex items-center gap-2 min-w-0 py-0.5 pr-1 rounded-full hover:text-white"
+          title="Expand Curio"
+        >
+          <span className="relative flex w-6 h-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-400 to-brand-600 text-zinc-950">
+            <Sparkles className="w-3.5 h-3.5" />
+            <span
+              className={`absolute -right-0.5 -bottom-0.5 w-2 h-2 rounded-full ring-2 ring-zinc-950 ${
+                isGenerating ? 'bg-amber-400 animate-pulse' : status === 'error' ? 'bg-red-400' : 'bg-emerald-400'
+              }`}
+            />
+          </span>
+          <span className="truncate font-medium text-zinc-200">{previewSnippet}</span>
+          <span className="shrink-0 text-[10px] text-zinc-500">
+            {isGenerating ? 'writing…' : status === 'error' ? 'failed' : 'ready'}
+          </span>
+        </button>
+        <button
+          onClick={onClose}
+          title="Close (Esc)"
+          className="p-1.5 rounded-full text-zinc-500 hover:text-zinc-100 hover:bg-zinc-800 transition-colors"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={cardRef}
+      tabIndex={-1}
       role="dialog"
-      aria-modal="true"
+      aria-modal="false"
       aria-label="Curio AI Context Explanation"
-      className={`curio-interactive fixed z-[2147483647] flex flex-col ${overlayWidthClass} max-w-[92vw] rounded-2xl bg-zinc-950/95 border border-zinc-800/90 shadow-2xl shadow-black/90 backdrop-blur-xl text-zinc-100 ${animationClass} ${fontSizeClass} overflow-hidden font-sans select-text`}
+      className={`curio-interactive fixed z-[2147483647] flex flex-col ${overlayWidthClass} max-w-[92vw] rounded-2xl bg-zinc-950/95 border border-zinc-800/90 ring-1 ring-white/[0.04] shadow-2xl shadow-black/80 backdrop-blur-xl text-zinc-100 ${animationClass} ${fontSizeClass} overflow-hidden font-sans select-text outline-none`}
       style={{
         top: `${position.top}px`,
         left: `${position.left}px`,
         maxHeight: `${Math.min(540, maxHeight)}px`,
       }}
     >
+      {/* Activity hairline: glows while Curio is writing */}
+      <div
+        className={`absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-brand-400 to-transparent transition-opacity duration-300 ${
+          isGenerating ? 'opacity-100 curio-pulse-glow' : 'opacity-0'
+        }`}
+      />
+
       {/* ─── Header Bar (Draggable) ─────────────────────────────────── */}
       <div
         onPointerDown={handleDragPointerDown}
-        className="flex items-center justify-between px-3.5 py-2.5 bg-zinc-900/60 border-b border-zinc-800/70 cursor-grab active:cursor-grabbing select-none"
+        className="flex items-center justify-between gap-2 pl-3 pr-2 py-2 border-b border-zinc-800/70 cursor-grab active:cursor-grabbing select-none"
       >
-        {/* Left: Drag grip & Brand pill */}
-        <div className="flex items-center gap-2">
-          <GripHorizontal className="w-4 h-4 text-zinc-500 hover:text-zinc-300 transition-colors" />
-          <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="relative flex w-6 h-6 shrink-0 items-center justify-center rounded-lg bg-zinc-900 border border-zinc-800">
             <img
-              src={typeof chrome !== 'undefined' && chrome.runtime?.getURL ? chrome.runtime.getURL('icons/icon-16.png') : '/icons/icon-16.png'}
-              alt="Curio logo"
-              className="w-4 h-4 object-contain rounded-sm shadow-sm"
+              src={logoUrl}
+              alt=""
+              className="w-4 h-4 object-contain rounded-sm"
               onError={(e) => {
                 e.currentTarget.style.display = 'none';
               }}
             />
-            <span className="text-xs font-semibold tracking-wider text-zinc-100 uppercase">
-              Curio
-            </span>
-          </div>
+          </span>
+          <span className="text-[13px] font-semibold tracking-tight text-zinc-100">Curio</span>
           <span
-            className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono border ${contentTypeBadge.color}`}
+            className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium border truncate ${contentTypeBadge.color}`}
           >
             {contentTypeBadge.label}
           </span>
           {learningConcept?.exploreCount > 1 && (
-            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-medium bg-zinc-800 text-zinc-300 border border-zinc-700/60">
-              Explored {learningConcept.exploreCount}x
+            <span
+              className="hidden sm:inline-flex px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-zinc-900 text-zinc-400 border border-zinc-800"
+              title="You've looked this up before"
+            >
+              Seen {learningConcept.exploreCount}×
             </span>
           )}
         </div>
 
-        {/* Right: Actions (Stop, Bookmark, Copy, Close) */}
-        <div className="flex items-center gap-1">
-          {(status === 'loading' || status === 'streaming' || askingFollowUp) && (
+        <div className="flex items-center gap-0.5 shrink-0" onPointerDown={(e) => e.stopPropagation()}>
+          {isGenerating && (
             <button
               onClick={handleCancel}
               title="Stop generation"
-              className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white transition-colors"
+              className="flex items-center gap-1 mr-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-zinc-900 border border-zinc-800 text-zinc-300 hover:bg-zinc-800 hover:text-white transition-colors"
             >
               <Square className="w-2.5 h-2.5 fill-current" />
               <span>Stop</span>
@@ -803,8 +906,9 @@ export function FloatingOverlay({ context, onClose }) {
 
           <button
             onClick={handleToggleBookmark}
-            title={bookmarked ? 'Saved in personal library' : 'Save for later'}
-            className="p-1 rounded-lg text-zinc-400 hover:text-amber-300 hover:bg-zinc-800/80 transition-colors"
+            title={bookmarked ? 'Saved to your library' : 'Save to your library'}
+            aria-pressed={bookmarked}
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-amber-300 hover:bg-zinc-800/80 transition-colors"
           >
             {bookmarked ? (
               <BookmarkCheck className="w-4 h-4 text-amber-400 fill-amber-400/20" />
@@ -815,20 +919,24 @@ export function FloatingOverlay({ context, onClose }) {
 
           <button
             onClick={handleCopyAll}
-            title="Copy full explanation"
-            className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 transition-colors"
+            title="Copy explanation"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 transition-colors"
           >
-            {copiedAll ? (
-              <Check className="w-4 h-4 text-emerald-400" />
-            ) : (
-              <Copy className="w-4 h-4" />
-            )}
+            {copiedAll ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+          </button>
+
+          <button
+            onClick={() => setMinimized(true)}
+            title="Minimize — keep reading"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 transition-colors"
+          >
+            <Minus className="w-4 h-4" />
           </button>
 
           <button
             onClick={onClose}
             title="Close (Esc)"
-            className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 transition-colors"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -836,73 +944,72 @@ export function FloatingOverlay({ context, onClose }) {
       </div>
 
       {/* ─── Selected Quote / Context Anchor ────────────────────────── */}
-      <div className="px-3.5 py-2 bg-zinc-900/30 border-b border-zinc-800/50 text-xs">
-        <div className="flex items-start justify-between gap-2">
-          <div className="text-zinc-400 font-serif italic flex-1 leading-snug">
-            “
-            <span className="text-zinc-200 font-sans not-italic font-medium">
-              {isSnippetLong && !quoteExpanded
-                ? `${previewSnippet.slice(0, 85)}…`
-                : previewSnippet}
-            </span>
-            ”
+      <div className="px-3.5 pt-3 pb-1">
+        <div className="flex items-start gap-2 pl-2.5 border-l-2 border-brand-500/70">
+          <div className="flex-1 min-w-0">
+            <p
+              className={`text-[13px] font-medium leading-snug text-zinc-100 break-words ${
+                quoteExpanded ? '' : 'line-clamp-2'
+              }`}
+            >
+              {previewSnippet}
+            </p>
+            {currentContext.nearestHeading && (
+              <p className="mt-0.5 text-[10px] text-zinc-500 truncate">
+                in <span className="text-zinc-400">{currentContext.nearestHeading}</span>
+              </p>
+            )}
           </div>
           {isSnippetLong && (
             <button
               onClick={() => setQuoteExpanded(!quoteExpanded)}
-              className="text-[10px] text-zinc-500 hover:text-zinc-300 flex items-center gap-0.5 mt-0.5"
+              title={quoteExpanded ? 'Collapse selection' : 'Show full selection'}
+              className="p-0.5 rounded text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800"
             >
-              {quoteExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+              {quoteExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </button>
           )}
         </div>
-        {currentContext.nearestHeading && (
-          <div className="mt-1 text-[10px] text-zinc-500 truncate">
-            under <span className="text-zinc-400">{currentContext.nearestHeading}</span>
-          </div>
-        )}
       </div>
 
-      {/* ─── Mode Selector (Segmented Tabs) ─────────────────────────── */}
-      <div className="px-3.5 pt-2.5 pb-1 bg-zinc-950">
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-zinc-900/80 border border-zinc-800/80 text-xs select-none">
-          <button
-            onClick={() => setMode('simple')}
-            className={`py-1 rounded-lg text-center font-medium transition-all ${
-              mode === 'simple'
-                ? 'bg-zinc-800 text-brand-300 shadow-sm border border-zinc-700/60'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            Simple
-          </button>
-          <button
-            onClick={() => setMode('intermediate')}
-            className={`py-1 rounded-lg text-center font-medium transition-all ${
-              mode === 'intermediate'
-                ? 'bg-zinc-800 text-brand-300 shadow-sm border border-zinc-700/60'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            Intermediate
-          </button>
-          <button
-            onClick={() => setMode('advanced')}
-            className={`py-1 rounded-lg text-center font-medium transition-all ${
-              mode === 'advanced'
-                ? 'bg-zinc-800 text-brand-300 shadow-sm border border-zinc-700/60'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            Advanced
-          </button>
+      {/* ─── Depth Selector (Segmented, sliding indicator) ──────────── */}
+      <div className="px-3.5 pt-2 pb-1.5">
+        <div
+          role="tablist"
+          aria-label="Explanation depth"
+          className="relative grid grid-cols-3 p-1 rounded-xl bg-zinc-900/80 border border-zinc-800/80 text-[11px] select-none"
+        >
+          <span
+            aria-hidden="true"
+            className="absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-lg bg-zinc-800 border border-zinc-700/60 shadow-sm transition-transform duration-200 ease-out"
+            style={{ transform: `translateX(${activeDepthIndex * 100}%)` }}
+          />
+          {DEPTH_MODES.map(({ id, label, hint, Icon, key }) => {
+            const active = mode === id;
+            return (
+              <button
+                key={id}
+                role="tab"
+                aria-selected={active}
+                onClick={() => setMode(id)}
+                title={`${hint} (${key})`}
+                className={`relative z-10 flex items-center justify-center gap-1.5 py-1 rounded-lg font-medium transition-colors ${
+                  active ? 'text-brand-300' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
         </div>
+        <p className="mt-1.5 px-0.5 text-[10px] text-zinc-500">{activeDepth.hint}</p>
       </div>
 
       {/* ─── Scrollable Content Body ─────────────────────────────────── */}
       <div
         ref={scrollContainerRef}
-        className="flex-1 overflow-y-auto px-4 py-2.5 space-y-3 curio-scrollbar text-xs leading-relaxed"
+        className="flex-1 overflow-y-auto px-4 pt-1 pb-3 space-y-3 curio-scrollbar leading-relaxed"
       >
         {status === 'loading' && !streamingText ? (
           <LoadingSkeleton />
@@ -924,19 +1031,11 @@ export function FloatingOverlay({ context, onClose }) {
         ) : (
           <div className="space-y-3.5 curio-animate-enter">
             {status === 'streaming' && (
-              <div className="flex items-center justify-between text-[10px] text-zinc-400 pb-1 border-b border-zinc-800/50">
-                <div className="flex items-center gap-1.5 text-brand-300">
-                  <Sparkles className="w-3.5 h-3.5 animate-spin" />
-                  <span className="font-medium">
-                    Streaming from {providerInfo.name ? providerInfo.name.toUpperCase() : 'AI'}...
-                  </span>
-                </div>
-                <button
-                  onClick={handleCancel}
-                  className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[10px] font-medium"
-                >
-                  Stop
-                </button>
+              <div className="flex items-center gap-1.5 text-[10px] text-brand-300/90">
+                <span className="w-1.5 h-1.5 rounded-full bg-brand-400 animate-pulse" />
+                <span className="font-medium">
+                  Writing{providerInfo.name ? ` with ${providerInfo.name.charAt(0).toUpperCase()}${providerInfo.name.slice(1)}` : ''}…
+                </span>
               </div>
             )}
 
@@ -957,6 +1056,16 @@ export function FloatingOverlay({ context, onClose }) {
               markdown={streamingText}
               isStreaming={status === 'streaming'}
             />
+
+            {status === 'completed' && providerInfo.name && (
+              <div className="flex items-center gap-1.5 text-[10px] text-zinc-600 select-none">
+                <Sparkles className="w-3 h-3" />
+                <span>
+                  {activeDepth.label} explanation · {providerInfo.name}
+                  {providerInfo.model ? ` · ${providerInfo.model}` : ''}
+                </span>
+              </div>
+            )}
 
             {/* ─── Curated Next Steps & Recommendations ──────────────── */}
             {recommendations.length > 0 && (
@@ -1124,111 +1233,41 @@ export function FloatingOverlay({ context, onClose }) {
         )}
       </div>
 
-      {/* ─── Comprehension & Understanding Actions ──────────────────── */}
-      {status !== 'loading' && learningConcept && (
-        <div className="px-3.5 py-1.5 bg-zinc-900/60 border-t border-zinc-800/80 flex items-center justify-between text-xs select-none">
-          <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-            <Tag className="w-3 h-3 text-brand-400" />
-            <span className="font-medium text-zinc-300">{learningConcept.category}</span>
-            {learningConcept.exploreCount > 1 && (
-              <span className="text-[10px] text-zinc-500">
-                • {learningConcept.exploreCount} views
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => handleSetUnderstanding('understood')}
-              className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-all ${
-                learningConcept.understandingLevel === 'understood' || learningConcept.understandingStatus === 'understood'
-                  ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/80 shadow-sm'
-                  : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800 hover:bg-zinc-800'
-              }`}
-              title="Mark as understood"
-            >
-              <CheckCircle2 className="w-3 h-3 text-emerald-400" />
-              <span>Understood</span>
-            </button>
-            <button
-              onClick={() => handleSetUnderstanding('learning')}
-              className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-all ${
-                learningConcept.understandingLevel === 'learning' || learningConcept.understandingLevel === 'reviewing' || learningConcept.understandingStatus === 'learning'
-                  ? 'bg-amber-950 text-amber-300 border border-amber-700/80 shadow-sm'
-                  : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800 hover:bg-zinc-800'
-              }`}
-              title="Actively learning this concept"
-            >
-              <Clock className="w-3 h-3 text-amber-400" />
-              <span>Learning</span>
-            </button>
-            <button
-              onClick={() => handleSetUnderstanding('needs_revision')}
-              className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-all ${
-                learningConcept.understandingLevel === 'needs_revision' || learningConcept.understandingLevel === 'need_explanation' || learningConcept.understandingStatus === 'needs_revision'
-                  ? 'bg-rose-950 text-rose-300 border border-rose-700/80 shadow-sm'
-                  : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800 hover:bg-zinc-800'
-              }`}
-              title="Flag for revision"
-            >
-              <HelpCircle className="w-3 h-3 text-rose-400" />
-              <span>Revision</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ─── Suggested Prompt Chips ─────────────────────────────────── */}
-      {status !== 'loading' && (
-        <div className="px-3.5 py-1.5 bg-zinc-950/80 border-t border-zinc-900 flex items-center gap-1.5 overflow-x-auto curio-scrollbar select-none">
-          <button
-            onClick={() => handleFollowUpSubmit('Can you give a practical real-world example?')}
-            className="px-2 py-0.5 rounded-md bg-zinc-900 hover:bg-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-200 border border-zinc-800 transition-colors shrink-0"
-          >
-            💡 Real-world example
-          </button>
-          <button
-            onClick={() => handleFollowUpSubmit('What are common pitfalls or mistakes?')}
-            className="px-2 py-0.5 rounded-md bg-zinc-900 hover:bg-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-200 border border-zinc-800 transition-colors shrink-0"
-          >
-            ⚠️ Common pitfalls
-          </button>
-          <button
-            onClick={() => handleFollowUpSubmit('How does this compare to alternative approaches?')}
-            className="px-2 py-0.5 rounded-md bg-zinc-900 hover:bg-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-200 border border-zinc-800 transition-colors shrink-0"
-          >
-            ⚖️ Alternatives
-          </button>
-        </div>
-      )}
-
       {/* ─── Footer: Follow-up Input Field ──────────────────────────── */}
-      <div className="p-2.5 bg-zinc-900/70 border-t border-zinc-800/80">
+      <div className="px-3 pt-2 pb-2 border-t border-zinc-800/80 bg-zinc-950">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             handleFollowUpSubmit();
           }}
-          className="flex items-center gap-1.5"
+          className="flex items-center gap-1 pl-3 pr-1 py-1 rounded-xl bg-zinc-900 border border-zinc-800 focus-within:border-brand-500/70 focus-within:ring-2 focus-within:ring-brand-500/15 transition-all"
         >
+          <MessageSquare className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
           <input
             type="text"
             value={questionInput}
             onChange={(e) => setQuestionInput(e.target.value)}
-            placeholder="Ask a follow-up question..."
-            className="flex-1 px-3 py-1.5 rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-200 text-xs focus:outline-none focus:border-brand-500/80 focus:ring-1 focus:ring-brand-500/50 transition-all placeholder:text-zinc-600"
+            placeholder={thread.length ? 'Ask another question…' : 'Still unclear? Ask a follow-up…'}
+            aria-label="Ask a follow-up question"
+            className="flex-1 min-w-0 px-1.5 py-1 bg-transparent text-zinc-100 text-xs focus:outline-none placeholder:text-zinc-500"
           />
           <button
             type="submit"
             disabled={!questionInput.trim() || askingFollowUp}
-            className="p-1.5 rounded-xl bg-brand-600 hover:bg-brand-500 disabled:bg-zinc-800 disabled:text-zinc-600 text-zinc-950 font-semibold transition-colors disabled:cursor-not-allowed"
-            title="Send question (Enter)"
+            className="flex items-center justify-center w-7 h-7 rounded-lg bg-brand-500 hover:bg-brand-400 disabled:bg-zinc-800 disabled:text-zinc-600 text-zinc-950 transition-colors disabled:cursor-not-allowed"
+            title="Send (Enter)"
           >
             <Send className="w-3.5 h-3.5" />
           </button>
         </form>
-        <div className="mt-1 flex items-center justify-between text-[10px] text-zinc-600 px-1 select-none">
-          <span>Press Enter to send</span>
-          <span>Esc to close</span>
+        <div className="mt-1.5 flex items-center justify-between text-[10px] text-zinc-600 px-1 select-none">
+          <span className="flex items-center gap-1">
+            <CornerDownLeft className="w-3 h-3" /> send
+          </span>
+          <span>
+            <kbd className="font-mono text-zinc-500">1</kbd>–<kbd className="font-mono text-zinc-500">3</kbd> depth ·{' '}
+            <kbd className="font-mono text-zinc-500">Esc</kbd> close
+          </span>
         </div>
       </div>
     </div>

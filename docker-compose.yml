@@ -1,45 +1,81 @@
 services:
-  # ─── PostgreSQL Database ───────────────────────────────────────────
+  # ─── 1. PostgreSQL Database ──────────────────────────────────────────
   postgres:
     image: postgres:16-alpine
     container_name: curio-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: curio
-      POSTGRES_PASSWORD: curio_secret
-      POSTGRES_DB: curio_db
+      POSTGRES_USER: ${POSTGRES_USER:-curio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-curio_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-curio_db}
     ports:
       - "5432:5432"
     volumes:
       - curio_pgdata:/var/lib/postgresql/data
-      - ./backend/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U curio -d curio_db"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-curio} -d ${POSTGRES_DB:-curio_db}"]
       interval: 5s
       timeout: 5s
       retries: 5
+    networks:
+      - curio-network
 
-  # ─── Curio API Server ──────────────────────────────────────────────
+  # ─── 2. Curio Django ASGI Backend (Uvicorn) ──────────────────────────
   backend:
     build:
-      context: ./backend
+      context: ./backend_django
       dockerfile: Dockerfile
-    container_name: curio-api
+    container_name: curio-django-backend
     restart: unless-stopped
     ports:
       - "3000:3000"
+    env_file:
+      - .env
     environment:
       PORT: 3000
-      NODE_ENV: production
-      DATABASE_URL: postgresql://curio:curio_secret@postgres:5432/curio_db
-      CORS_ORIGINS: http://localhost:5173
-      RATE_LIMIT_WINDOW_MS: 900000
-      RATE_LIMIT_MAX: 100
+      DJANGO_ENV: production
+      ALLOWED_HOSTS: "*"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-curio}:${POSTGRES_PASSWORD:-curio_secret}@postgres:5432/${POSTGRES_DB:-curio_db}
+      DEFAULT_AI_PROVIDER: ${DEFAULT_AI_PROVIDER:-groq}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:3000,http://localhost}
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://127.0.0.1:3000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+    networks:
+      - curio-network
+
+  # ─── 3. Nginx Reverse Proxy (Handles SSL, SSE streaming, & CORS) ─────
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: curio-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./deploy/nginx/conf.d:/etc/nginx/conf.d:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - curio-network
+
+networks:
+  curio-network:
+    name: curio-network
+    driver: bridge
 
 volumes:
   curio_pgdata:
+    name: curio_pgdata
     driver: local
-

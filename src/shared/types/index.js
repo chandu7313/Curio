@@ -4,6 +4,7 @@
  */
 
 import { z } from 'zod';
+import { DEFAULT_BACKEND_URL } from '../constants/index.js';
 
 /**
  * Zod Schemas for Runtime Validation
@@ -20,7 +21,7 @@ export const AppSettingsSchema = z.object({
   theme: ThemeModeSchema.default('system'),
   language: z.enum(['en', 'es', 'fr', 'de', 'zh', 'ja', 'hi']).default('en'),
   defaultLevel: z.enum(['beginner', 'intermediate', 'advanced']).default('intermediate'),
-  windowBehavior: z.enum(['near_selection', 'remember_last', 'top_right', 'center']).default('near_selection'),
+  windowBehavior: z.enum(['bottom_right', 'near_selection', 'remember_last', 'top_right', 'center']).default('near_selection'),
   animationPreference: z.enum(['full', 'reduced', 'disabled']).default('full'),
 
   // AI & Intelligence
@@ -29,6 +30,7 @@ export const AppSettingsSchema = z.object({
   model: z.string().default('gemini-2.0-flash'),
   responseDetail: z.enum(['concise', 'standard', 'comprehensive']).default('standard'),
   cancellationBehavior: z.enum(['keep_partial', 'discard_cancelled']).default('keep_partial'),
+  backendUrl: z.string().default(DEFAULT_BACKEND_URL),
 
   // Keyboard Shortcuts (Configured via chrome://extensions/shortcuts)
   shortcut: z.string().default('Alt+Shift+E'),
@@ -224,6 +226,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   model: 'gemini-2.0-flash',
   responseDetail: 'standard',
   cancellationBehavior: 'keep_partial',
+  backendUrl: DEFAULT_BACKEND_URL,
 
   // Keyboard Shortcuts
   shortcut: 'Alt+Shift+E',
