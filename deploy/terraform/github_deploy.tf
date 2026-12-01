@@ -12,6 +12,16 @@ variable "github_repository" {
   default     = "chandu7313/Curio"
 }
 
+# GitHub now puts immutable IDs in the OIDC subject, e.g.
+#   repo:chandu7313@152697164/Curio@1442642038:ref:refs/heads/main
+# Pinning the IDs means a deleted-and-recreated repo with the same name can't
+# deploy. Find them in CloudTrail (AssumeRoleWithWebIdentity -> userName).
+variable "github_repository_with_ids" {
+  description = "owner@ownerId/repo@repoId as it appears in GitHub's OIDC subject claim"
+  type        = string
+  default     = "chandu7313@152697164/Curio@1442642038"
+}
+
 variable "github_deploy_branch" {
   description = "Only workflows running on this branch may assume the deploy role"
   type        = string
@@ -41,7 +51,10 @@ data "aws_iam_policy_document" "github_deploy_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/${var.github_deploy_branch}"]
+      values = [
+        "repo:${var.github_repository_with_ids}:ref:refs/heads/${var.github_deploy_branch}",
+        "repo:${var.github_repository}:ref:refs/heads/${var.github_deploy_branch}",
+      ]
     }
   }
 }
