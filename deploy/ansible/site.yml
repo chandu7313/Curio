@@ -3,6 +3,7 @@
 #   ansible-playbook site.yml               # everything
 #   ansible-playbook site.yml --tags app    # deploy code only (like deploy.sh)
 #   ansible-playbook site.yml --tags nagios # monitoring only
+#   ansible-playbook site.yml --tags puppet # baseline enforcement only
 #   ansible-playbook site.yml --check --diff
 - name: Configure and deploy the Curio server
   hosts: curio
@@ -16,3 +17,7 @@
       tags: [app]
     - role: nagios
       tags: [monitoring, nagios]
+    # Last: Puppet then keeps SSH, updates, .env permissions, ufw and
+    # services from drifting (every 30 min, masterless).
+    - role: puppet
+      tags: [puppet]

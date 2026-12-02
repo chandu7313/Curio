@@ -1,0 +1,12 @@
+# Managed by Ansible (deploy/ansible/roles/puppet)
+[Unit]
+Description=Enforce the Curio baseline with masterless Puppet
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/puppet apply --detailed-exitcodes --logdest syslog --modulepath={{ puppet_code_dir }}/modules {{ puppet_code_dir }}/manifests/site.pp
+# --detailed-exitcodes: 2 means "changes applied", which is success
+SuccessExitStatus=2
+Nice=10

@@ -114,15 +114,16 @@
     - check_curio_containers
     - check_mem
     - check_reboot_required
+    - check_puppet_run
 
-# The container check needs Docker; allow exactly this one root-owned script
-# instead of adding nagios to the docker group (which equals full root).
-- name: Allow Nagios to run the container check as root
+# The container and Puppet checks need root; allow exactly these root-owned
+# scripts instead of adding nagios to the docker group (which equals full root).
+- name: Allow Nagios to run its root-only checks
   ansible.builtin.copy:
     dest: /etc/sudoers.d/nagios-curio
     content: |
       # Managed by Ansible (roles/nagios)
-      nagios ALL=(root) NOPASSWD: {{ nagios_plugin_dir }}/check_curio_containers
+      nagios ALL=(root) NOPASSWD: {{ nagios_plugin_dir }}/check_curio_containers, {{ nagios_plugin_dir }}/check_puppet_run
     owner: root
     group: root
     mode: "0440"

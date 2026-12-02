@@ -1,0 +1,76 @@
+---
+- name: Install Puppet agent (Ubuntu package)
+  ansible.builtin.apt:
+    name: puppet-agent
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# Masterless: the agent daemon would try to reach a Puppet server.
+- name: Disable the Puppet agent daemon
+  ansible.builtin.service:
+    name: puppet
+    state: stopped
+    enabled: false
+
+- name: Create Puppet code directory
+  ansible.builtin.file:
+    path: "{{ puppet_code_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Copy Puppet manifests and modules
+  ansible.builtin.copy:
+    src: "{{ puppet_source_dir }}/{{ item }}"
+    dest: "{{ puppet_code_dir }}/"
+    owner: root
+    group: root
+    mode: u=rwX,go=rX
+  loop:
+    - manifests
+    - modules
+  register: puppet_code
+
+- name: Validate Puppet manifests
+  ansible.builtin.shell: |
+    set -o pipefail
+    find {{ puppet_code_dir }} -name '*.pp' -print0 | xargs -0 puppet parser validate
+  args:
+    executable: /bin/bash
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode or puppet_code is not changed
+
+- name: Install Puppet apply service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - curio-puppet.service
+    - curio-puppet.timer
+  notify: Reload systemd
+
+- name: Apply systemd changes before starting the timer
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the Puppet timer
+  ansible.builtin.systemd_service:
+    name: curio-puppet.timer
+    state: started
+    enabled: true
+
+- name: Apply Puppet now
+  ansible.builtin.command: >-
+    puppet apply --detailed-exitcodes
+    --modulepath={{ puppet_code_dir }}/modules
+    {{ puppet_code_dir }}/manifests/site.pp
+  register: puppet_apply
+  # 0 = no changes, 2 = changes applied; 4/6 = failures
+  changed_when: puppet_apply.rc == 2
+  failed_when: puppet_apply.rc not in [0, 2]
+  when: puppet_apply_now | bool and not ansible_check_mode

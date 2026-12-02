@@ -1,0 +1,28 @@
+#!/bin/bash
+# Managed by Ansible (roles/nagios). Runs as root via sudo (see sudoers.d).
+# Alerts when the masterless Puppet run (curio-puppet.timer) fails or stops.
+#   check_puppet_run -w <minutes since last run> -c <minutes>
+set -u
+warn={{ nagios_puppet_warn_minutes }}; crit={{ nagios_puppet_crit_minutes }}
+while getopts "w:c:" o; do
+  case $o in w) warn=$OPTARG;; c) crit=$OPTARG;; *) echo "UNKNOWN - bad args"; exit 3;; esac
+done
+[[ "$warn" =~ ^[0-9]+$ && "$crit" =~ ^[0-9]+$ ]] || { echo "UNKNOWN - thresholds must be minutes"; exit 3; }
+summary=/var/cache/puppet/public/last_run_summary.yaml
+[ -r "$summary" ] || { echo "CRITICAL - Puppet has never run ($summary missing)"; exit 2; }
+
+# Read "section: / key: value" pairs from the YAML summary.
+get() { awk -v s="$1" -v k="$2" '/^[^ ]/{sec=$1} sec==s":" && $1==k":"{print $2; exit}' "$summary"; }
+last_run=$(get time last_run); failed=$(get resources failed)
+failed_restart=$(get resources failed_to_restart); event_fail=$(get events failure)
+changed=$(get resources changed); total=$(get resources total)
+[ -n "$last_run" ] || { echo "UNKNOWN - cannot parse $summary"; exit 3; }
+
+age=$(( ($(date +%s) - last_run) / 60 ))
+perf="| age=${age}min;${warn};${crit};0 failed=${failed:-0};;1;0 changed=${changed:-0};;;0"
+if [ "${failed:-0}" -gt 0 ] || [ "${failed_restart:-0}" -gt 0 ] || [ "${event_fail:-0}" -gt 0 ]; then
+  echo "CRITICAL - last Puppet run had failures (${failed:-0} resources failed) ${age} min ago $perf"; exit 2
+fi
+if [ "$age" -ge "$crit" ]; then echo "CRITICAL - Puppet last ran ${age} min ago $perf"; exit 2; fi
+if [ "$age" -ge "$warn" ]; then echo "WARNING - Puppet last ran ${age} min ago $perf"; exit 1; fi
+echo "OK - Puppet ran ${age} min ago, ${total:-0} resources, ${changed:-0} changed, 0 failed $perf"; exit 0

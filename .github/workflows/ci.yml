@@ -84,9 +84,9 @@ jobs:
         run: |
           pytest -v
 
-  # ─── 2b. Infrastructure as Code checks (Ansible + Terraform) ───────
+  # ─── 2b. Infrastructure as Code checks (Ansible, Puppet, Terraform) ─
   iac-lint:
-    name: Ansible & Terraform Lint
+    name: Ansible, Puppet & Terraform Lint
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Source Code
@@ -104,6 +104,14 @@ jobs:
           ansible-galaxy collection install -r requirements.yml -p collections
           ansible-playbook site.yml --syntax-check
           ansible-lint site.yml
+
+      - name: Lint Puppet manifests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq puppet-agent
+          find deploy/puppet -name '*.pp' -print0 | xargs -0 puppet parser validate
+          sudo gem install --no-document puppet-lint
+          puppet-lint --fail-on-warnings deploy/puppet
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3

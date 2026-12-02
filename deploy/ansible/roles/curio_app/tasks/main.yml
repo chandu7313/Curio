@@ -43,13 +43,6 @@
       curio_app_manage_env: true and provide group_vars/curio/vault.yml.
     quiet: true
 
-- name: Keep .env private
-  ansible.builtin.file:
-    path: "{{ curio_app_dir }}/.env"
-    owner: "{{ curio_app_user }}"
-    group: "{{ curio_app_user }}"
-    mode: "0600"
-
 # ── Build and start the stack ───────────────────────────────────────────────
 - name: Build and start containers
   community.docker.docker_compose_v2:

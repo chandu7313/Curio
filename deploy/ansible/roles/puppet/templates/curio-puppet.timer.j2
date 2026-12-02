@@ -1,0 +1,12 @@
+# Managed by Ansible (deploy/ansible/roles/puppet)
+[Unit]
+Description=Run Curio Puppet every {{ puppet_run_interval }}
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec={{ puppet_run_interval }}
+RandomizedDelaySec=120
+Persistent=true
+
+[Install]
+WantedBy=timers.target

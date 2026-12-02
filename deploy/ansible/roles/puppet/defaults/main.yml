@@ -1,0 +1,7 @@
+---
+# Masterless Puppet: code lives in deploy/puppet and is applied locally on
+# the server by a systemd timer. No Puppet server, no certificates.
+puppet_code_dir: /etc/curio-puppet
+puppet_source_dir: "{{ playbook_dir }}/../puppet"
+puppet_run_interval: 30min
+puppet_apply_now: true

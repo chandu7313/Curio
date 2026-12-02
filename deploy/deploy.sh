@@ -21,7 +21,7 @@ rsync -az --delete -e "$SSH" \
   --exclude '__pycache__' --exclude '*.pyc' --exclude '.env' \
   --exclude 'venv' --exclude '.venv' --exclude 'staticfiles' --exclude '*.sqlite3' \
   "$ROOT/backend_django" "ubuntu@$HOST_IP:/opt/curio/"
-rsync -az --delete -e "$SSH" --exclude 'terraform' --exclude 'ansible' "$ROOT/deploy" "ubuntu@$HOST_IP:/opt/curio/"
+rsync -az --delete -e "$SSH" --exclude 'terraform' --exclude 'ansible' --exclude 'puppet' "$ROOT/deploy" "ubuntu@$HOST_IP:/opt/curio/"
 
 echo "→ Rebuilding and restarting containers"
 $SSH "ubuntu@$HOST_IP" 'cd /opt/curio && test -f .env && \

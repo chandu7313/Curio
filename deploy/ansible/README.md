@@ -5,10 +5,11 @@ Configures the Curio EC2 server and deploys the backend. Terraform
 
 | Role        | What it manages |
 |-------------|-----------------|
-| `common`    | Base packages, UTC timezone, automatic security updates, 2 GB swap, SSH hardening (keys only, no root login, no X11) |
+| `common`    | Base packages, UTC timezone, 2 GB swap |
 | `docker`    | Docker Engine + Compose plugin from Docker's apt repo, log rotation (10 MB × 3 per container), `ubuntu` in the `docker` group |
 | `curio_app` | Syncs `backend_django/` and `deploy/` to `/opt/curio`, checks `.env`, builds and starts the Compose stack, waits for the HTTPS health check |
-| `nagios`    | Nagios Core 4 monitoring: 16 checks on the server, containers and public API; password-protected web UI on localhost:8080 |
+| `nagios`    | Nagios Core 4 monitoring: 17 checks on the server, containers, public API and Puppet; password-protected web UI on localhost:8080 |
+| `puppet`    | Installs masterless Puppet and runs `deploy/puppet` every 30 min to enforce SSH hardening, security updates, `.env` permissions, `ufw` and core services ([details](../puppet/README.md)) |
 
 Every task is idempotent: running the playbook again on an up-to-date server
 reports `changed=0`.
@@ -33,6 +34,7 @@ ansible-playbook site.yml                  # configure server + deploy
 ansible-playbook site.yml --tags app       # deploy code only (same as deploy.sh)
 ansible-playbook site.yml --tags common,docker   # server config only
 ansible-playbook site.yml --tags nagios          # monitoring only
+ansible-playbook site.yml --tags puppet          # Puppet code + timer
 ```
 
 ## Nagios monitoring
@@ -49,6 +51,7 @@ Nagios runs on the Curio server and checks it every 1–5 minutes.
 | `curio-prod` | Disk space, Memory, Swap, CPU load | free disk < 20 %, available memory < 15 %, swap < 50 % free, high load |
 | `curio-prod` | Processes, Zombie processes, SSH | too many processes, zombies, sshd down |
 | `curio-prod` | Security updates, Reboot required | pending security patches, kernel/libc update waiting for a reboot |
+| `curio-prod` | Puppet baseline | Puppet hasn't run for 90 min (critical 3 h) or its last run had failures |
 
 **Open the dashboard.** The UI only listens on the server's localhost, so
 open an SSH tunnel and browse to it:

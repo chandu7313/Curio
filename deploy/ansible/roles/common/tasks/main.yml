@@ -10,16 +10,6 @@
   community.general.timezone:
     name: "{{ common_timezone }}"
 
-- name: Enable automatic security updates
-  ansible.builtin.copy:
-    dest: /etc/apt/apt.conf.d/20auto-upgrades
-    content: |
-      APT::Periodic::Update-Package-Lists "1";
-      APT::Periodic::Unattended-Upgrade "1";
-    owner: root
-    group: root
-    mode: "0644"
-
 # ── Swap: Docker image builds can run a t3.small out of memory ──────────────
 - name: Create and format swap file
   ansible.builtin.shell: |
@@ -57,18 +47,5 @@
   when: "'/swapfile' not in common_swap_active.stdout"
   changed_when: true
 
-# ── SSH hardening (key-only login, no root, no X11) ─────────────────────────
-- name: Harden SSH daemon
-  ansible.builtin.copy:
-    dest: /etc/ssh/sshd_config.d/10-curio-hardening.conf
-    content: |
-      # Managed by Ansible (deploy/ansible/roles/common)
-      PasswordAuthentication no
-      KbdInteractiveAuthentication no
-      PermitRootLogin no
-      X11Forwarding no
-    owner: root
-    group: root
-    mode: "0644"
-    validate: /usr/sbin/sshd -t -f %s
-  notify: Reload ssh
+# SSH hardening and automatic security updates are owned by Puppet
+# (deploy/puppet, applied by the puppet role) so the two tools never overlap.

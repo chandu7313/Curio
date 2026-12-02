@@ -21,4 +21,5 @@ curio_app_rsync_excludes:
   - "*.sqlite3"
   - terraform
   - ansible
+  - puppet
   - .pytest_cache

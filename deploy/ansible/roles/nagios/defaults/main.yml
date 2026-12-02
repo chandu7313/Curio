@@ -25,3 +25,6 @@ nagios_mem_crit: 8
 nagios_cert_warn_days: 21
 nagios_cert_crit_days: 7
 nagios_plugin_dir: /usr/local/lib/nagios/plugins
+# Puppet runs every 30 min; alert if it hasn't for 1.5 h (critical 3 h).
+nagios_puppet_warn_minutes: 90
+nagios_puppet_crit_minutes: 180
