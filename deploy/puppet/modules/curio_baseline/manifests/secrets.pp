@@ -5,10 +5,12 @@
 class curio_baseline::secrets {
   $env_file = "${curio_baseline::app_dir}/.env"
   $owner    = $curio_baseline::app_user
+  $wanted   = "600:${owner}:${owner}"
+  $current  = "\$(/usr/bin/stat -c '%a:%U:%G' '${env_file}')"
 
   exec { 'curio-env-permissions':
     command  => "/usr/bin/chown ${owner}:${owner} '${env_file}' && /usr/bin/chmod 0600 '${env_file}'",
-    onlyif   => "/usr/bin/test -f '${env_file}' && /usr/bin/test \"\$(/usr/bin/stat -c '%a:%U:%G' '${env_file}')\" != '600:${owner}:${owner}'",
+    onlyif   => "/usr/bin/test -f '${env_file}' && /usr/bin/test \"${current}\" != '${wanted}'",
     provider => shell,
   }
 }

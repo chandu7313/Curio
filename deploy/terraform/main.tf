@@ -160,6 +160,13 @@ resource "aws_instance" "curio_server" {
   tags = {
     Name = "${var.project_name}-server"
   }
+
+  # Never replace the running server just because Ubuntu published a newer
+  # AMI (or user_data changed): that would wipe Postgres, .env and all setup.
+  # To move to a new image on purpose: terraform apply -replace=aws_instance.curio_server
+  lifecycle {
+    ignore_changes = [ami, user_data]
+  }
 }
 
 # ─── 5. Elastic IP for Fixed Production Address ───────────────────────
