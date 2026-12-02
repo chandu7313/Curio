@@ -84,6 +84,37 @@ jobs:
         run: |
           pytest -v
 
+  # ─── 2b. Infrastructure as Code checks (Ansible + Terraform) ───────
+  iac-lint:
+    name: Ansible & Terraform Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Lint Ansible playbook
+        working-directory: ./deploy/ansible
+        run: |
+          pip install ansible-core ansible-lint
+          ansible-galaxy collection install -r requirements.yml -p collections
+          ansible-playbook site.yml --syntax-check
+          ansible-lint site.yml
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Validate Terraform
+        working-directory: ./deploy/terraform
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate
+
   # ─── 3. Docker Container Build & Trivy Security Scan ────────────────
   docker-security-and-publish:
     name: Container Security (Trivy) & GHCR Publish

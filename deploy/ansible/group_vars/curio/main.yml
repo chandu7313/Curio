@@ -1,0 +1,23 @@
+---
+# Non-secret settings for the Curio server. Secrets live in vault.yml
+# (see vault.yml.example) and are only needed when curio_app_manage_env is true.
+
+curio_domain: 54-206-13-236.sslip.io
+curio_app_dir: /opt/curio
+curio_app_user: ubuntu
+
+# Paths on the control machine (this repo)
+curio_repo_root: "{{ playbook_dir }}/../.."
+
+# Leave false to keep the server's existing /opt/curio/.env untouched.
+# Set true (with vault.yml) to have Ansible write .env from templates/env.j2.
+# Warning: changing POSTGRES_PASSWORD on an existing database breaks login.
+curio_app_manage_env: false
+
+curio_workers: 2
+curio_default_ai_provider: groq
+curio_groq_model: openai/gpt-oss-120b
+curio_gemini_model: gemini-3.1-flash-lite
+
+common_swap_size_mb: 2048
+common_timezone: Etc/UTC

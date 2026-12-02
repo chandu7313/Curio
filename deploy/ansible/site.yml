@@ -1,0 +1,15 @@
+---
+# Full server setup + app deploy. Safe to re-run (idempotent).
+#   ansible-playbook site.yml               # everything
+#   ansible-playbook site.yml --tags app    # deploy code only (like deploy.sh)
+#   ansible-playbook site.yml --check --diff
+- name: Configure and deploy the Curio server
+  hosts: curio
+  become: true
+  roles:
+    - role: common
+      tags: [common]
+    - role: docker
+      tags: [docker]
+    - role: curio_app
+      tags: [app]

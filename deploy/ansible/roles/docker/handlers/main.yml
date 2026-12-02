@@ -1,0 +1,6 @@
+---
+# Containers use restart: always, so they come back on their own.
+- name: Restart docker
+  ansible.builtin.service:
+    name: docker
+    state: restarted

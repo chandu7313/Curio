@@ -1,0 +1,10 @@
+---
+common_swap_size_mb: 2048
+common_timezone: Etc/UTC
+common_packages:
+  - ca-certificates
+  - curl
+  - gnupg
+  - git
+  - rsync
+  - unattended-upgrades

@@ -48,3 +48,8 @@ deploy/terraform/.terraform/
 *.tfstate.*
 *.tfplan
 deploy/terraform/terraform.tfvars
+
+# Ansible
+deploy/ansible/collections/
+deploy/ansible/group_vars/curio/vault.yml
+*.retry

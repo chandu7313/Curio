@@ -1,0 +1,74 @@
+---
+- name: Install base packages
+  ansible.builtin.apt:
+    name: "{{ common_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Set timezone
+  community.general.timezone:
+    name: "{{ common_timezone }}"
+
+- name: Enable automatic security updates
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+    owner: root
+    group: root
+    mode: "0644"
+
+# ── Swap: Docker image builds can run a t3.small out of memory ──────────────
+- name: Create and format swap file
+  ansible.builtin.shell: |
+    set -e
+    fallocate -l {{ common_swap_size_mb }}M /swapfile
+    chmod 600 /swapfile
+    mkswap /swapfile
+  args:
+    creates: /swapfile
+    executable: /bin/bash
+
+- name: Secure swap file permissions
+  ansible.builtin.file:
+    path: /swapfile
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Persist swap in fstab
+  ansible.posix.mount:
+    src: /swapfile
+    path: none
+    fstype: swap
+    opts: sw
+    state: present
+
+- name: Check active swap
+  ansible.builtin.command: swapon --show=NAME --noheadings
+  register: common_swap_active
+  changed_when: false
+  check_mode: false
+
+- name: Enable swap
+  ansible.builtin.command: swapon /swapfile
+  when: "'/swapfile' not in common_swap_active.stdout"
+  changed_when: true
+
+# ── SSH hardening (key-only login, no root, no X11) ─────────────────────────
+- name: Harden SSH daemon
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-curio-hardening.conf
+    content: |
+      # Managed by Ansible (deploy/ansible/roles/common)
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      X11Forwarding no
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload ssh

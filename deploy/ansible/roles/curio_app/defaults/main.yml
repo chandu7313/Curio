@@ -1,0 +1,24 @@
+---
+curio_app_dir: /opt/curio
+curio_app_user: ubuntu
+curio_app_manage_env: false
+# Existing stack was first started as project "docker" (named after the compose
+# file's folder). Keep it, or Compose would clash with the running containers.
+curio_app_compose_project: docker
+# Compose resolves ../../.env and ../../backend_django from the compose file's
+# folder, so run it from there (matches the running stack's working_dir).
+curio_app_compose_dir: deploy/docker
+curio_app_compose_file: docker-compose.prod.yml
+curio_app_health_retries: 24
+curio_app_health_delay: 5
+curio_app_rsync_excludes:
+  - __pycache__
+  - "*.pyc"
+  - .env
+  - venv
+  - .venv
+  - staticfiles
+  - "*.sqlite3"
+  - terraform
+  - ansible
+  - .pytest_cache

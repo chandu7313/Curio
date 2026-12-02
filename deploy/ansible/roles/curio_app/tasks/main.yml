@@ -1,0 +1,89 @@
+---
+- name: Create app directory
+  ansible.builtin.file:
+    path: "{{ curio_app_dir }}"
+    state: directory
+    owner: "{{ curio_app_user }}"
+    group: "{{ curio_app_user }}"
+    mode: "0755"
+
+# Copy as the app user (not root) so files stay owned by ubuntu.
+- name: Sync backend and deploy config
+  ansible.posix.synchronize:
+    src: "{{ curio_repo_root }}/{{ item }}"
+    dest: "{{ curio_app_dir }}/"
+    delete: true
+    rsync_opts: "{{ curio_app_rsync_excludes | map('regex_replace', '^(.*)$', '--exclude=\\1') | list }}"
+  loop:
+    - backend_django
+    - deploy
+  become: false
+
+# ── Secrets file ────────────────────────────────────────────────────────────
+- name: Write .env from vault variables
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ curio_app_dir }}/.env"
+    owner: "{{ curio_app_user }}"
+    group: "{{ curio_app_user }}"
+    mode: "0600"
+  when: curio_app_manage_env | bool
+  no_log: true
+
+- name: Check .env exists
+  ansible.builtin.stat:
+    path: "{{ curio_app_dir }}/.env"
+  register: curio_app_env_stat
+
+- name: Require .env on the server
+  ansible.builtin.assert:
+    that: curio_app_env_stat.stat.exists
+    fail_msg: >-
+      {{ curio_app_dir }}/.env is missing. Create it on the server, or set
+      curio_app_manage_env: true and provide group_vars/curio/vault.yml.
+    quiet: true
+
+- name: Keep .env private
+  ansible.builtin.file:
+    path: "{{ curio_app_dir }}/.env"
+    owner: "{{ curio_app_user }}"
+    group: "{{ curio_app_user }}"
+    mode: "0600"
+
+# ── Build and start the stack ───────────────────────────────────────────────
+- name: Build and start containers
+  community.docker.docker_compose_v2:
+    project_src: "{{ curio_app_dir }}/{{ curio_app_compose_dir }}"
+    project_name: "{{ curio_app_compose_project }}"
+    files:
+      - "{{ curio_app_compose_file }}"
+    env_files:
+      - "{{ curio_app_dir }}/.env"
+    build: always
+    remove_orphans: true
+    state: present
+    wait: true
+    wait_timeout: 180
+  register: curio_app_compose
+
+- name: Remove dangling images
+  ansible.builtin.command: docker image prune -f
+  register: curio_app_prune
+  changed_when: "'Total reclaimed space: 0B' not in curio_app_prune.stdout"
+
+- name: Wait for the API to report healthy over HTTPS
+  ansible.builtin.uri:
+    url: "https://{{ curio_domain }}/api/v1/health"
+    return_content: true
+    timeout: 5
+  register: curio_app_health
+  until: curio_app_health.status == 200 and '"healthy"' in curio_app_health.content
+  retries: "{{ curio_app_health_retries }}"
+  delay: "{{ curio_app_health_delay }}"
+  delegate_to: localhost
+  become: false
+  check_mode: false
+
+- name: Show deploy result
+  ansible.builtin.debug:
+    msg: "Curio backend is healthy at https://{{ curio_domain }}"
