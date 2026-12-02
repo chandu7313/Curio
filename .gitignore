@@ -53,3 +53,4 @@ deploy/terraform/terraform.tfvars
 deploy/ansible/collections/
 deploy/ansible/group_vars/curio/vault.yml
 *.retry
+deploy/ansible/credentials/

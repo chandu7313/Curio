@@ -1,0 +1,36 @@
+#!/bin/bash
+# Managed by Ansible (roles/nagios). Runs as root via sudo (see sudoers.d).
+#   check_curio_containers            all Curio containers running/healthy
+#   check_curio_containers postgres   database accepts connections
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+CONTAINERS="{{ nagios_containers | join(' ') }}"
+{% raw %}
+case "${1:-}" in
+  "")
+    problems=(); summary=()
+    for c in $CONTAINERS; do
+      info=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.RestartCount}}' "$c" 2>/dev/null) \
+        || { problems+=("$c missing"); continue; }
+      read -r state health restarts <<<"$info"
+      summary+=("$c=$state/$health")
+      if [ "$state" != "running" ]; then problems+=("$c is $state")
+      elif [ "$health" = "unhealthy" ]; then problems+=("$c unhealthy")
+      fi
+    done
+    if [ ${#problems[@]} -gt 0 ]; then
+      echo "CRITICAL - ${problems[*]}"; exit 2
+    fi
+    echo "OK - ${summary[*]}"; exit 0
+    ;;
+  postgres)
+    if out=$(docker exec curio-postgres-prod pg_isready -h 127.0.0.1 2>&1); then
+      echo "OK - $out"; exit 0
+    fi
+    echo "CRITICAL - ${out:-pg_isready failed}"; exit 2
+    ;;
+  *)
+    echo "UNKNOWN - usage: $0 [postgres]"; exit 3
+    ;;
+esac
+{% endraw %}

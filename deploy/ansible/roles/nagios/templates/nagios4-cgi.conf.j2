@@ -1,0 +1,27 @@
+# Managed by Ansible (roles/nagios). Apache only listens on
+# {{ nagios_web_bind }}:{{ nagios_web_port }}; every page needs a login.
+ScriptAlias /cgi-bin/nagios4 /usr/lib/cgi-bin/nagios4
+ScriptAlias /nagios4/cgi-bin /usr/lib/cgi-bin/nagios4
+Alias /nagios4/stylesheets /etc/nagios4/stylesheets
+Alias /nagios4 /usr/share/nagios4/htdocs
+
+RedirectMatch ^/$ /nagios4/
+
+<DirectoryMatch (/usr/share/nagios4/htdocs|/usr/lib/cgi-bin/nagios4|/etc/nagios4/stylesheets)>
+    Options FollowSymLinks
+    DirectoryIndex index.php index.html
+    AllowOverride None
+    AuthType Digest
+    AuthName "{{ nagios_realm }}"
+    AuthDigestDomain "/nagios4/" "/cgi-bin/nagios4/"
+    AuthDigestProvider file
+    AuthUserFile "/etc/nagios4/htdigest.users"
+    <RequireAll>
+        Require ip 127.0.0.0/8 ::1/128
+        Require valid-user
+    </RequireAll>
+</DirectoryMatch>
+
+<Directory /usr/share/nagios4/htdocs>
+    Options +ExecCGI
+</Directory>

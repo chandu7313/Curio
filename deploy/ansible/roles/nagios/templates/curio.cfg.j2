@@ -1,0 +1,255 @@
+# Managed by Ansible (deploy/ansible/roles/nagios) — edit the template, not this file.
+# Command names are prefixed curio_ to avoid clashing with /etc/nagios-plugins/config.
+
+###############################################################################
+# Templates
+###############################################################################
+define host {
+    name                    curio-host
+    use                     generic-host
+    check_interval          1
+    retry_interval          1
+    max_check_attempts      3
+    contact_groups          curio-admins
+    register                0
+}
+
+define service {
+    name                    curio-service
+    use                     generic-service
+    check_interval          2
+    retry_interval          1
+    max_check_attempts      3
+    contact_groups          curio-admins
+    register                0
+}
+
+define contact {
+    contact_name                    curio-oncall
+    alias                           Curio on-call
+    use                             generic-contact
+    email                           {{ nagios_contact_email }}
+}
+
+define contactgroup {
+    contactgroup_name       curio-admins
+    alias                   Curio administrators
+    members                 curio-oncall
+}
+
+###############################################################################
+# Commands
+###############################################################################
+define command {
+    command_name    curio_check_https_health
+    command_line    $USER1$/check_curl -H $ARG1$ -S -u /api/v1/health -s '"healthy"' -w 2 -c 5 -t 10
+}
+
+define command {
+    command_name    curio_check_cert
+    command_line    $USER1$/check_curl -H $ARG1$ -S -C $ARG2$,$ARG3$ -t 10
+}
+
+define command {
+    command_name    curio_check_http_redirect
+    command_line    $USER1$/check_curl -H $ARG1$ -p 80 -e 308 -t 10
+}
+
+define command {
+    command_name    curio_check_containers
+    command_line    /usr/bin/sudo -n {{ nagios_plugin_dir }}/check_curio_containers
+}
+
+define command {
+    command_name    curio_check_postgres
+    command_line    /usr/bin/sudo -n {{ nagios_plugin_dir }}/check_curio_containers postgres
+}
+
+define command {
+    command_name    curio_check_disk
+    command_line    $USER1$/check_disk -w $ARG1$ -c $ARG2$ -p /
+}
+
+define command {
+    command_name    curio_check_load
+    command_line    $USER1$/check_load -r -w 1.5,1.2,1.0 -c 3.0,2.5,2.0
+}
+
+define command {
+    command_name    curio_check_mem
+    command_line    {{ nagios_plugin_dir }}/check_mem -w $ARG1$ -c $ARG2$
+}
+
+define command {
+    command_name    curio_check_swap
+    command_line    $USER1$/check_swap -w 50% -c 20%
+}
+
+define command {
+    command_name    curio_check_procs
+    command_line    $USER1$/check_procs -w 300 -c 450
+}
+
+define command {
+    command_name    curio_check_zombies
+    command_line    $USER1$/check_procs -w 5 -c 10 -s Z
+}
+
+define command {
+    command_name    curio_check_ssh
+    command_line    $USER1$/check_ssh -t 10 127.0.0.1
+}
+
+define command {
+    command_name    curio_check_apt
+    command_line    $USER1$/check_apt -t 60
+}
+
+define command {
+    command_name    curio_check_reboot
+    command_line    {{ nagios_plugin_dir }}/check_reboot_required
+}
+
+###############################################################################
+# Hosts
+###############################################################################
+define host {
+    use                     curio-host
+    host_name               curio-prod
+    alias                   Curio EC2 server
+    address                 127.0.0.1
+    check_command           check-host-alive
+}
+
+# The public API as the internet sees it (DNS -> Elastic IP -> Caddy -> Django).
+define host {
+    use                     curio-host
+    host_name               curio-api
+    alias                   Curio public API ({{ nagios_domain }})
+    address                 {{ nagios_domain }}
+    parents                 curio-prod
+    check_command           curio_check_https_health!{{ nagios_domain }}
+}
+
+define hostgroup {
+    hostgroup_name          curio
+    alias                   Curio production
+    members                 curio-prod,curio-api
+}
+
+###############################################################################
+# Services — public API
+###############################################################################
+define service {
+    use                     curio-service
+    host_name               curio-api
+    service_description     API health over HTTPS
+    check_command           curio_check_https_health!{{ nagios_domain }}
+    check_interval          1
+}
+
+define service {
+    use                     curio-service
+    host_name               curio-api
+    service_description     TLS certificate expiry
+    check_command           curio_check_cert!{{ nagios_domain }}!{{ nagios_cert_warn_days }}!{{ nagios_cert_crit_days }}
+    check_interval          60
+}
+
+define service {
+    use                     curio-service
+    host_name               curio-api
+    service_description     HTTP redirects to HTTPS
+    check_command           curio_check_http_redirect!{{ nagios_domain }}
+    check_interval          10
+}
+
+###############################################################################
+# Services — server and containers
+###############################################################################
+define service {
+    use                     curio-service
+    host_name               curio-prod
+    service_description     Docker containers
+    check_command           curio_check_containers
+    check_interval          1
+}
+
+define service {
+    use                     curio-service
+    host_name               curio-prod
+    service_description     PostgreSQL
+    check_command           curio_check_postgres
+}
+
+define service {
+    use                     curio-service
+    host_name               curio-prod
+    service_description     Disk space
+    check_command           curio_check_disk!{{ nagios_disk_warn }}!{{ nagios_disk_crit }}
+    check_interval          5
+}
+
+define service {
+    use                     curio-service
+    host_name               curio-prod
+    service_description     Memory
+    check_command           curio_check_mem!{{ nagios_mem_warn }}!{{ nagios_mem_crit }}
+}
+
+define service {
+    use                     curio-service
+    host_name               curio-prod
+    service_description     Swap
+    check_command           curio_check_swap
+    check_interval          5
+}
+
+define service {
+    use                     curio-service
+    host_name               curio-prod
+    service_description     CPU load
+    check_command           curio_check_load
+}
+
+define service {
+    use                     curio-service
+    host_name               curio-prod
+    service_description     Processes
+    check_command           curio_check_procs
+    check_interval          5
+}
+
+define service {
+    use                     curio-service
+    host_name               curio-prod
+    service_description     Zombie processes
+    check_command           curio_check_zombies
+    check_interval          5
+}
+
+define service {
+    use                     curio-service
+    host_name               curio-prod
+    service_description     SSH
+    check_command           curio_check_ssh
+    check_interval          5
+}
+
+define service {
+    use                     curio-service
+    host_name               curio-prod
+    service_description     Security updates
+    check_command           curio_check_apt
+    check_interval          360
+    retry_interval          60
+    notification_interval   1440
+}
+
+define service {
+    use                     curio-service
+    host_name               curio-prod
+    service_description     Reboot required
+    check_command           curio_check_reboot
+    check_interval          60
+}

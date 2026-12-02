@@ -1,0 +1,27 @@
+---
+# Nagios web UI listens on localhost only; reach it over an SSH tunnel.
+nagios_web_bind: 127.0.0.1
+nagios_web_port: 8080
+nagios_admin_user: nagiosadmin
+# Generated once and kept on the control machine (gitignored).
+nagios_admin_password: "{{ lookup('ansible.builtin.password', playbook_dir ~ '/credentials/nagiosadmin', length=24, chars=['ascii_letters', 'digits']) }}"
+nagios_realm: Nagios4
+
+nagios_domain: "{{ curio_domain }}"
+nagios_containers:
+  - curio-backend-prod
+  - curio-postgres-prod
+  - curio-caddy-prod
+
+# Notifications go to this contact. Outbound email needs an SMTP relay
+# (EC2 blocks port 25), so by default alerts are shown in the UI only.
+nagios_contact_email: root@localhost
+nagios_notifications_enabled: false
+
+nagios_disk_warn: 20%
+nagios_disk_crit: 10%
+nagios_mem_warn: 15
+nagios_mem_crit: 8
+nagios_cert_warn_days: 21
+nagios_cert_crit_days: 7
+nagios_plugin_dir: /usr/local/lib/nagios/plugins

@@ -1,0 +1,155 @@
+---
+- name: Gather installed packages
+  ansible.builtin.package_facts:
+    manager: apt
+
+# Apache (pulled in by nagios4) tries to start on port 80 when installed,
+# which Caddy already uses. Block service starts until it's reconfigured.
+- name: Install Nagios without starting Apache on port 80
+  when: "'nagios4' not in ansible_facts.packages"
+  block:
+    - name: Temporarily block service starts during install
+      ansible.builtin.copy:
+        dest: /usr/sbin/policy-rc.d
+        content: "#!/bin/sh\nexit 101\n"
+        mode: "0755"
+
+    - name: Install Nagios Core, plugins and Apache
+      ansible.builtin.apt:
+        name:
+          - nagios4
+          - monitoring-plugins
+        state: present
+        update_cache: true
+  always:
+    - name: Allow service starts again
+      ansible.builtin.file:
+        path: /usr/sbin/policy-rc.d
+        state: absent
+
+# ── Apache: localhost-only, password-protected ──────────────────────────────
+- name: Bind Apache to localhost only
+  ansible.builtin.copy:
+    dest: /etc/apache2/ports.conf
+    content: |
+      # Managed by Ansible (roles/nagios). Caddy owns ports 80/443.
+      Listen {{ nagios_web_bind }}:{{ nagios_web_port }}
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart apache2
+
+- name: Disable Apache default site
+  ansible.builtin.command: a2dissite 000-default
+  args:
+    removes: /etc/apache2/sites-enabled/000-default.conf
+  notify: Restart apache2
+
+- name: Enable Apache modules for Nagios
+  community.general.apache2_module:
+    name: "{{ item }}"
+    state: present
+  loop:
+    - cgi
+    - auth_digest
+    - authz_groupfile
+  notify: Restart apache2
+
+- name: Require a login for the whole Nagios UI
+  ansible.builtin.template:
+    src: nagios4-cgi.conf.j2
+    dest: /etc/apache2/conf-available/nagios4-cgi.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart apache2
+
+- name: Write Nagios web user
+  ansible.builtin.copy:
+    dest: /etc/nagios4/htdigest.users
+    content: "{{ nagios_admin_user }}:{{ nagios_realm }}:{{ (nagios_admin_user ~ ':' ~ nagios_realm ~ ':' ~ nagios_admin_password) | hash('md5') }}\n"
+    owner: root
+    group: www-data
+    mode: "0640"
+  no_log: true
+
+- name: Turn on Nagios CGI authentication
+  ansible.builtin.lineinfile:
+    path: /etc/nagios4/cgi.cfg
+    regexp: "^use_authentication="
+    line: use_authentication=1
+  notify: Reload nagios4
+
+# ── Nagios objects ──────────────────────────────────────────────────────────
+- name: Drop the stock localhost example config
+  ansible.builtin.lineinfile:
+    path: /etc/nagios4/nagios.cfg
+    regexp: "^#?cfg_file=/etc/nagios4/objects/localhost.cfg"
+    line: "#cfg_file=/etc/nagios4/objects/localhost.cfg"
+  notify: Reload nagios4
+
+- name: Set global notifications
+  ansible.builtin.lineinfile:
+    path: /etc/nagios4/nagios.cfg
+    regexp: "^enable_notifications="
+    line: "enable_notifications={{ 1 if nagios_notifications_enabled else 0 }}"
+  notify: Reload nagios4
+
+- name: Create local plugin directory
+  ansible.builtin.file:
+    path: "{{ nagios_plugin_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install Curio check plugins
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ nagios_plugin_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - check_curio_containers
+    - check_mem
+    - check_reboot_required
+
+# The container check needs Docker; allow exactly this one root-owned script
+# instead of adding nagios to the docker group (which equals full root).
+- name: Allow Nagios to run the container check as root
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/nagios-curio
+    content: |
+      # Managed by Ansible (roles/nagios)
+      nagios ALL=(root) NOPASSWD: {{ nagios_plugin_dir }}/check_curio_containers
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Write Curio hosts, services and commands
+  ansible.builtin.template:
+    src: curio.cfg.j2
+    dest: /etc/nagios4/conf.d/curio.cfg
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nagios4
+
+- name: Check Nagios configuration
+  ansible.builtin.command: nagios4 -v /etc/nagios4/nagios.cfg
+  register: nagios_verify
+  changed_when: false
+  failed_when: nagios_verify.rc != 0
+  check_mode: false
+  when: not ansible_check_mode or 'nagios4' in ansible_facts.packages
+
+- name: Start Nagios and Apache on boot
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
+    - nagios4
+    - apache2

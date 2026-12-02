@@ -1,0 +1,13 @@
+#!/bin/bash
+# Managed by Ansible (roles/nagios). Alerts on low available memory.
+#   check_mem -w <percent available> -c <percent available>
+warn={{ nagios_mem_warn }}; crit={{ nagios_mem_crit }}
+while getopts "w:c:" o; do case $o in w) warn=$OPTARG;; c) crit=$OPTARG;; *) echo "UNKNOWN - bad args"; exit 3;; esac; done
+total=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)
+avail=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+[ -n "$total" ] && [ -n "$avail" ] || { echo "UNKNOWN - cannot read /proc/meminfo"; exit 3; }
+pct=$(( avail * 100 / total ))
+msg="$((avail/1024)) MB of $((total/1024)) MB available (${pct}%) | available=$((avail/1024))MB;;;0;$((total/1024)) available_pct=${pct}%;${warn};${crit};0;100"
+if [ "$pct" -le "$crit" ]; then echo "CRITICAL - $msg"; exit 2; fi
+if [ "$pct" -le "$warn" ]; then echo "WARNING - $msg"; exit 1; fi
+echo "OK - $msg"; exit 0

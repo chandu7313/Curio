@@ -1,0 +1,7 @@
+#!/bin/bash
+# Managed by Ansible (roles/nagios). Warns when updates need a reboot.
+if [ -f /var/run/reboot-required ]; then
+  pkgs=$(tr '\n' ' ' < /var/run/reboot-required.pkgs 2>/dev/null)
+  echo "WARNING - reboot required${pkgs:+ for: $pkgs}"; exit 1
+fi
+echo "OK - no reboot required"; exit 0
